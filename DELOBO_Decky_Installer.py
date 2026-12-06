@@ -67,6 +67,9 @@ class Installer(tk.Tk):
         self.resizable(True, True)
         self.busy = False
         self.latest_release = None
+        self.is_ready_to_launch = False
+        self.countdown_remaining = 0
+        self.countdown_after_id = None
         self.controller = None
         self.controller_last_buttons = 0
         self.controller_connected = False
@@ -76,7 +79,7 @@ class Installer(tk.Tk):
         self.after(120, self._poll_controller)
         self.bind_all('<Return>', lambda e: self.start())
         self.bind_all('<space>', lambda e: self.start())
-        self.bind_all('<Escape>', lambda e: self.destroy())
+        self.bind_all('<Escape>', self._on_escape)
         self.after(350, self.check_action_label)
 
     # Xbox / Game Bar inspired palette: charcoal, graphite and Xbox green.
@@ -148,7 +151,7 @@ class Installer(tk.Tk):
                               font=('Segoe UI Semibold', 9))
         self.stage.pack(side='left')
 
-        hint = tk.Label(root, text='MANDO XBOX: A / START = CONTINUAR  •  X = INVITAR UN CAFÉ  •  TECLADO: ENTER',
+        hint = tk.Label(root, text='MANDO: A / START = INICIAR  •  B = CANCELAR CUENTA ATRÁS  •  X = CAFÉ  •  ESC = CANCELAR',
                          fg='#75c875', bg=self.BG,
                          font=('Segoe UI Semibold', 9))
         hint.pack(anchor='w', pady=(14, 12))
@@ -289,10 +292,58 @@ class Installer(tk.Tk):
         if self.busy:
             return
         self.action_label = label
+        self.is_ready_to_launch = (label == 'INICIAR')
         self.install_btn.config(text=label, state='normal')
         self.status.config(text=detail)
-        self.version.config(text='DECKY LOADER')
+        self.version.config(text='INSTALADOR')
+        if self.is_ready_to_launch:
+            self.progress['value'] = 100
+            self.percent.config(text='100%')
+            self.stage.config(text='ACTUALIZADO')
+            self.log_line('Instalación actualizada. Inicio automático en 7 segundos; pulsa B o ESC para cancelar.')
+            self.countdown_remaining = 7
+            self._countdown_tick()
+        else:
+            self.progress['value'] = 0
+            self.percent.config(text='0%')
+            self.stage.config(text='LISTO')
         self.log_line(detail)
+
+    def _countdown_tick(self):
+        if not self.is_ready_to_launch or self.busy:
+            return
+        if self.countdown_remaining <= 0:
+            self.countdown_after_id = None
+            self.log_line('Cuenta regresiva finalizada. Iniciando Decky Loader...')
+            self.start()
+            return
+        self.install_btn.config(text=f'INICIAR ({self.countdown_remaining})')
+        self.status.config(text=f'Decky Loader está actualizado. Inicio automático en {self.countdown_remaining} segundos. Pulsa B o ESC para cancelar.')
+        self.countdown_remaining -= 1
+        self.countdown_after_id = self.after(1000, self._countdown_tick)
+
+    def cancel_countdown(self):
+        if not self.is_ready_to_launch or self.busy:
+            return False
+        if self.countdown_after_id is not None:
+            try:
+                self.after_cancel(self.countdown_after_id)
+            except Exception:
+                pass
+            self.countdown_after_id = None
+        self.is_ready_to_launch = False
+        self.countdown_remaining = 0
+        self.install_btn.config(text='INICIAR', state='normal')
+        self.status.config(text='Inicio automático cancelado. Pulsa INICIAR o A / START cuando quieras.')
+        self.stage.config(text='CANCELADO')
+        self.log_line('Cuenta regresiva cancelada. El inicio automático quedó desactivado.')
+        return True
+
+    def _on_escape(self, event=None):
+        if self.cancel_countdown():
+            return 'break'
+        self.destroy()
+        return 'break'
 
     def _activate_focused(self):
         self.install_btn.invoke()
@@ -341,6 +392,8 @@ class Installer(tk.Tk):
                     pressed = buttons & ~self.controller_last_buttons
                     if pressed & 0x4000:  # X button
                         self.open_kofi()
+                    if pressed & 0x2000:  # B button cancels auto-start countdown
+                        self.cancel_countdown()
                     if pressed & (0x1000 | 0x0010):  # A or Start
                         self.start()
                     self.controller_last_buttons = buttons
@@ -374,6 +427,13 @@ class Installer(tk.Tk):
 
     def start(self):
         if self.busy: return
+        if self.countdown_after_id is not None:
+            try:
+                self.after_cancel(self.countdown_after_id)
+            except Exception:
+                pass
+            self.countdown_after_id = None
+        self.is_ready_to_launch = False
         self.busy = True
         self.install_btn.config(state='disabled', text='EJECUTANDO...')
         self.status.config(text='Preparando instalación o inicio de Decky Loader...')
