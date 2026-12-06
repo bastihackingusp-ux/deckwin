@@ -1,10 +1,10 @@
-import os, sys, json, shutil, zipfile, tempfile, threading, subprocess, time, hashlib, urllib.request, urllib.error, winreg, re
+import os, sys, json, shutil, zipfile, tempfile, threading, subprocess, time, hashlib, urllib.request, urllib.error, winreg, re, ctypes
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk
 
 APP_NAME = 'DELOBO Decky Installer'
-REPO_API = 'https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases/latest'
+REPO_API = 'https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases'
 SOURCE_URL = 'https://github.com/SteamDeckHomebrew/decky-loader/archive/refs/tags/{tag}.zip'
 USER_HOME = Path.home()
 HOMEBREW = USER_HOME / 'homebrew'
@@ -14,51 +14,236 @@ class Installer(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(APP_NAME)
-        self.geometry('760x560')
-        self.minsize(700, 520)
+        self.geometry('900x700')
+        self.minsize(820, 640)
         self.configure(bg='#0b1020')
         self.resizable(True, True)
         self.busy = False
+        self.controller = None
+        self.controller_last_buttons = 0
+        self.controller_connected = False
         self._style()
         self._ui()
+        self._init_xinput()
+        self.after(120, self._poll_controller)
+        self.bind_all('<Return>', lambda e: self.start())
+        self.bind_all('<space>', lambda e: self.start())
+        self.bind_all('<Escape>', lambda e: self.destroy())
+        self.after(350, self.check_action_label)
+
+    # Xbox / Game Bar inspired palette: charcoal, graphite and Xbox green.
+    BG = '#101214'
+    PANEL = '#1b1f22'
+    PANEL_ALT = '#242a2e'
+    GREEN = '#107c10'
+    GREEN_HOVER = '#169b16'
+    WHITE = '#f3f3f3'
+    MUTED = '#a7b0b5'
+    BORDER = '#343b40'
 
     def _style(self):
         s = ttk.Style(self)
         s.theme_use('clam')
-        s.configure('TProgressbar', troughcolor='#202a40', background='#38bdf8', bordercolor='#202a40', lightcolor='#38bdf8', darkcolor='#38bdf8', thickness=10)
+        s.configure(
+            'Xbox.Horizontal.TProgressbar',
+            troughcolor='#30373b', background=self.GREEN,
+            bordercolor='#30373b', lightcolor=self.GREEN,
+            darkcolor=self.GREEN, thickness=13
+        )
 
     def _ui(self):
-        root = tk.Frame(self, bg='#0b1020', padx=30, pady=25)
+        self.configure(bg=self.BG)
+        root = tk.Frame(self, bg=self.BG, padx=30, pady=24)
         root.pack(fill='both', expand=True)
-        top = tk.Frame(root, bg='#0b1020')
-        top.pack(fill='x')
-        tk.Label(top, text='DELOBO', fg='#38bdf8', bg='#0b1020', font=('Segoe UI', 11, 'bold')).pack(anchor='w')
-        tk.Label(top, text='Decky Installer', fg='#f8fafc', bg='#0b1020', font=('Segoe UI Semibold', 25)).pack(anchor='w', pady=(2, 0))
-        tk.Label(top, text='Instalación y actualización de Decky Loader para Steam en Windows', fg='#94a3b8', bg='#0b1020', font=('Segoe UI', 10)).pack(anchor='w', pady=(4, 18))
 
-        panel = tk.Frame(root, bg='#111a2e', padx=20, pady=18, highlightthickness=1, highlightbackground='#263653')
-        panel.pack(fill='x')
-        self.version = tk.Label(panel, text='Esperando inicio', fg='#e2e8f0', bg='#111a2e', font=('Segoe UI Semibold', 13))
+        header = tk.Frame(root, bg=self.BG)
+        header.pack(fill='x', pady=(0, 20))
+        logo = tk.Frame(header, bg=self.GREEN, width=46, height=46)
+        logo.pack(side='left', padx=(0, 13))
+        logo.pack_propagate(False)
+        tk.Label(logo, text='D', bg=self.GREEN, fg='white',
+                 font=('Segoe UI Black', 24)).pack(expand=True)
+        brand = tk.Frame(header, bg=self.BG)
+        brand.pack(side='left', fill='y')
+        tk.Label(brand, text='DELOBO', fg=self.WHITE, bg=self.BG,
+                 font=('Segoe UI Semibold', 11)).pack(anchor='w')
+        tk.Label(brand, text='Decky Installer', fg=self.WHITE, bg=self.BG,
+                 font=('Segoe UI Semibold', 25)).pack(anchor='w')
+        tk.Label(header, text='XBOX CONTROLLER READY', fg='#75c875', bg=self.BG,
+                 font=('Segoe UI Semibold', 9)).pack(side='right', anchor='center')
+
+        hero = tk.Frame(root, bg=self.PANEL, padx=22, pady=20,
+                        highlightthickness=1, highlightbackground=self.BORDER)
+        hero.pack(fill='x')
+        self.version = tk.Label(hero, text='PREPARADO PARA INSTALAR',
+                                fg=self.WHITE, bg=self.PANEL,
+                                font=('Segoe UI Semibold', 15))
         self.version.pack(anchor='w')
-        self.status = tk.Label(panel, text='Preparado para comprobar la última versión estable.', fg='#94a3b8', bg='#111a2e', font=('Segoe UI', 9))
-        self.status.pack(anchor='w', pady=(5, 14))
-        self.progress = ttk.Progressbar(panel, mode='determinate', maximum=100, value=0)
+        self.status = tk.Label(hero,
+                               text='Comprueba la última versión estable de Decky Loader.',
+                               fg=self.MUTED, bg=self.PANEL,
+                               font=('Segoe UI', 10))
+        self.status.pack(anchor='w', pady=(7, 17))
+        self.progress = ttk.Progressbar(hero, style='Xbox.Horizontal.TProgressbar',
+                                        mode='determinate', maximum=100, value=0)
         self.progress.pack(fill='x')
-        self.percent = tk.Label(panel, text='0%', fg='#38bdf8', bg='#111a2e', font=('Segoe UI Semibold', 10))
-        self.percent.pack(anchor='e', pady=(6, 0))
+        row = tk.Frame(hero, bg=self.PANEL)
+        row.pack(fill='x', pady=(8, 0))
+        self.percent = tk.Label(row, text='0%', fg='#75c875', bg=self.PANEL,
+                                font=('Segoe UI Semibold', 10))
+        self.percent.pack(side='right')
+        self.stage = tk.Label(row, text='LISTO', fg=self.MUTED, bg=self.PANEL,
+                              font=('Segoe UI Semibold', 9))
+        self.stage.pack(side='left')
 
-        self.steps = tk.Label(root, text='1  Comprobar versión     2  Descargar archivos     3  Instalar     4  Iniciar Steam', fg='#64748b', bg='#0b1020', font=('Segoe UI', 9))
-        self.steps.pack(anchor='w', pady=(18, 10))
-        log_frame = tk.Frame(root, bg='#111827', highlightthickness=1, highlightbackground='#263653')
-        log_frame.pack(fill='both', expand=True)
-        self.log = tk.Text(log_frame, bg='#0a1222', fg='#cbd5e1', insertbackground='white', relief='flat', padx=13, pady=11, font=('Consolas', 9), wrap='word', height=10, state='disabled')
+        hint = tk.Label(root, text='MANDO XBOX: A / START  •  TECLADO: ENTER',
+                         fg='#75c875', bg=self.BG,
+                         font=('Segoe UI Semibold', 9))
+        hint.pack(anchor='w', pady=(14, 12))
+
+        log_wrap = tk.Frame(root, bg=self.PANEL, padx=1, pady=1,
+                            highlightthickness=1, highlightbackground=self.BORDER)
+        log_wrap.pack(fill='both', expand=True)
+        log_head = tk.Frame(log_wrap, bg=self.PANEL_ALT, padx=13, pady=9)
+        log_head.pack(fill='x')
+        tk.Label(log_head, text='ACTIVIDAD', fg=self.WHITE, bg=self.PANEL_ALT,
+                 font=('Segoe UI Semibold', 9)).pack(side='left')
+        self.controller_status = tk.Label(log_head, text='MANDO: BUSCANDO...',
+                                          fg=self.MUTED, bg=self.PANEL_ALT,
+                                          font=('Segoe UI Semibold', 8))
+        self.controller_status.pack(side='right')
+        self.log = tk.Text(log_wrap, bg='#141719', fg='#c9d1d5',
+                           insertbackground='white', relief='flat',
+                           padx=13, pady=11, font=('Consolas', 9),
+                           wrap='word', height=8, state='disabled')
         self.log.pack(fill='both', expand=True)
-        bottom = tk.Frame(root, bg='#0b1020')
+
+        bottom = tk.Frame(root, bg=self.BG)
         bottom.pack(fill='x', pady=(16, 0))
-        self.install_btn = tk.Button(bottom, text='INSTALAR Y ABRIR STEAM', command=self.start, bg='#0284c7', activebackground='#0369a1', fg='white', activeforeground='white', relief='flat', bd=0, padx=20, pady=12, font=('Segoe UI Semibold', 10), cursor='hand2')
-        self.install_btn.pack(side='left')
-        tk.Label(bottom, text='No elimina la carpeta homebrew/plugins', fg='#64748b', bg='#0b1020', font=('Segoe UI', 9)).pack(side='right', pady=12)
-        self.log_line('Listo. Pulsa el botón para instalar la última versión estable.')
+        self.install_btn = tk.Button(
+            bottom, text='COMPROBANDO VERSIÓN...',
+            command=self.start, bg=self.GREEN, activebackground=self.GREEN_HOVER,
+            fg='white', activeforeground='white', relief='flat', bd=0,
+            padx=20, pady=17, font=('Segoe UI Semibold', 12),
+            cursor='hand2', takefocus=True, state='disabled',
+            highlightthickness=2, highlightbackground=self.GREEN,
+            highlightcolor='#75c875'
+        )
+        self.install_btn.pack(fill='x')
+        self.install_btn.focus_set()
+        self.log_line('Detectando si corresponde instalar, actualizar o iniciar...')
+        self.log_line('Cierra Steam completamente antes de iniciar el proceso.')
+
+    def _info_card(self, parent, key, title, desc, column):
+        card = tk.Frame(parent, bg=self.PANEL_ALT, padx=12, pady=9,
+                        highlightthickness=1, highlightbackground=self.BORDER)
+        card.pack(side='left', fill='both', expand=True,
+                  padx=(0 if column == 0 else 7, 7 if column < 2 else 0))
+        tk.Label(card, text=key, fg='#75c875', bg=self.PANEL_ALT,
+                 font=('Segoe UI Semibold', 11)).pack(anchor='w')
+        tk.Label(card, text=title, fg=self.WHITE, bg=self.PANEL_ALT,
+                 font=('Segoe UI Semibold', 8)).pack(anchor='w')
+        tk.Label(card, text=desc, fg=self.MUTED, bg=self.PANEL_ALT,
+                 font=('Segoe UI', 8)).pack(anchor='w', pady=(2, 0))
+
+    def check_action_label(self):
+        def run_check():
+            label = 'INICIAR / COMPROBAR'
+            detail = 'No se pudo consultar GitHub; al continuar se comprobará de nuevo.'
+            try:
+                req = urllib.request.Request(
+                    REPO_API,
+                    headers={'User-Agent': 'DELOBO-Decky-Installer/1.0',
+                             'Accept': 'application/vnd.github+json'}
+                )
+                with urllib.request.urlopen(req, timeout=20) as response:
+                    releases = json.loads(response.read().decode('utf-8'))
+                stable = next((x for x in releases
+                               if not x.get('draft') and not x.get('prerelease')), None)
+                if stable and stable.get('tag_name'):
+                    latest = stable['tag_name']
+                    current = self.installed_version()
+                    if not current:
+                        label = 'INSTALAR'
+                        detail = f'No se detectó Decky Loader. Se instalará {latest}.'
+                    elif current == latest:
+                        label = 'INICIAR'
+                        detail = f'Decky Loader {latest} ya está instalado y actualizado.'
+                    else:
+                        label = 'ACTUALIZAR'
+                        detail = f'Actualización disponible: {current} → {latest}.'
+            except Exception as exc:
+                detail = f'No se pudo verificar la versión ({exc}). Puedes reintentar.'
+            self.after(0, self._set_action_label, label, detail)
+
+        threading.Thread(target=run_check, daemon=True).start()
+
+    def _set_action_label(self, label, detail):
+        if self.busy:
+            return
+        self.action_label = label
+        self.install_btn.config(text=label, state='normal')
+        self.status.config(text=detail)
+        self.version.config(text='DECKY LOADER')
+        self.log_line(detail)
+
+    def _activate_focused(self):
+        self.install_btn.invoke()
+        return 'break'
+
+    def _init_xinput(self):
+        if os.name != 'nt':
+            return
+        for dll_name in ('xinput1_4.dll', 'xinput9_1_0.dll', 'xinput1_3.dll'):
+            try:
+                dll = ctypes.WinDLL(dll_name)
+                class XINPUT_GAMEPAD(ctypes.Structure):
+                    _fields_ = [
+                        ('wButtons', ctypes.c_ushort),
+                        ('bLeftTrigger', ctypes.c_ubyte),
+                        ('bRightTrigger', ctypes.c_ubyte),
+                        ('sThumbLX', ctypes.c_short),
+                        ('sThumbLY', ctypes.c_short),
+                        ('sThumbRX', ctypes.c_short),
+                        ('sThumbRY', ctypes.c_short),
+                    ]
+                class XINPUT_STATE(ctypes.Structure):
+                    _fields_ = [('dwPacketNumber', ctypes.c_ulong),
+                                ('Gamepad', XINPUT_GAMEPAD)]
+                dll.XInputGetState.argtypes = [ctypes.c_uint, ctypes.POINTER(XINPUT_STATE)]
+                dll.XInputGetState.restype = ctypes.c_uint
+                self.controller = (dll, XINPUT_STATE)
+                self.log_line(f'Soporte de mando Xbox disponible ({dll_name}).')
+                return
+            except (OSError, AttributeError):
+                continue
+        self.log_line('No se pudo cargar XInput; puedes usar teclado y ratón.')
+
+    def _poll_controller(self):
+        try:
+            if self.controller:
+                dll, State = self.controller
+                state = State()
+                connected = dll.XInputGetState(0, ctypes.byref(state)) == 0
+                if connected:
+                    buttons = state.Gamepad.wButtons
+                    if not self.controller_connected:
+                        self.controller_status.config(text='MANDO XBOX: CONECTADO', fg='#75c875')
+                        self.log_line('Mando Xbox conectado. Pulsa A o START para continuar.')
+                    self.controller_connected = True
+                    pressed = buttons & ~self.controller_last_buttons
+                    if pressed & (0x1000 | 0x0010):  # A or Start
+                        self.start()
+                    self.controller_last_buttons = buttons
+                else:
+                    if self.controller_connected:
+                        self.controller_status.config(text='MANDO: DESCONECTADO', fg=self.MUTED)
+                        self.log_line('Mando Xbox desconectado.')
+                    self.controller_connected = False
+                    self.controller_last_buttons = 0
+        except Exception:
+            pass
+        self.after(100, self._poll_controller)
 
     def log_line(self, msg):
         self.after(0, self._append_log, msg)
@@ -74,13 +259,15 @@ class Installer(tk.Tk):
             self.progress['value'] = pct
             self.percent.config(text=f'{pct}%')
             self.status.config(text=status)
+            self.stage.config(text=('COMPLETADO' if pct >= 100 else 'PROCESANDO' if pct > 0 else 'LISTO'))
             if title: self.version.config(text=title)
         self.after(0, apply)
 
     def start(self):
         if self.busy: return
         self.busy = True
-        self.install_btn.config(state='disabled', text='INSTALANDO...')
+        self.install_btn.config(state='disabled', text='EJECUTANDO...')
+        self.status.config(text='Preparando instalación o inicio de Decky Loader...')
         threading.Thread(target=self.worker, daemon=True).start()
 
     def get_steam_path(self):
@@ -123,15 +310,51 @@ class Installer(tk.Tk):
                     raise RuntimeError('El ZIP contiene una ruta de extracción no segura.')
             z.extractall(dest)
 
+    def installed_version(self):
+        version_file = SERVICES / '.loader.version'
+        loader_file = SERVICES / 'PluginLoader-win.exe'
+        if not version_file.is_file() or not loader_file.is_file():
+            return None
+        try:
+            value = version_file.read_text(encoding='utf-8').strip()
+            return value or None
+        except OSError:
+            return None
+
+    def ensure_cef(self, steam):
+        cef = steam / '.cef-enable-remote-debugging'
+        if cef.exists():
+            self.log_line('El archivo CEF ya existe; se conserva sin modificar.')
+        else:
+            try:
+                cef.touch(exist_ok=False)
+                self.log_line(f'Archivo CEF creado: {cef}')
+            except PermissionError:
+                raise RuntimeError('Windows no permitió crear el archivo CEF en la carpeta de Steam. Ejecuta el instalador como administrador.')
+
+    def launch(self, steam, tag):
+        self.update_ui(96, 'Iniciando PluginLoader...')
+        loader = SERVICES / 'PluginLoader-win.exe'
+        subprocess.Popen([str(loader)], cwd=str(SERVICES), close_fds=True)
+        self.log_line('PluginLoader-win.exe iniciado.')
+        time.sleep(2)
+        self.update_ui(99, 'Abriendo Steam en Big Picture...')
+        subprocess.Popen([str(steam / 'steam.exe'), '-dev', '-bigpicture'], cwd=str(steam), close_fds=True)
+        self.log_line('Steam iniciado con -dev -bigpicture.')
+        self.update_ui(100, f'Listo: {tag}', '¡PROCESO COMPLETADO!')
+        self.log_line('Proceso finalizado.')
+        self.log_line('Cerrando automáticamente el instalador...')
+        self.after(1200, self.destroy)
+
     def worker(self):
         temp_root = None
         try:
             self.update_ui(3, 'Buscando la última publicación estable en GitHub...')
-            self.log_line('Consultando el endpoint oficial de GitHub para la última versión estable.')
+            self.log_line('Consultando GitHub Releases (se omiten las pre-releases).')
             req = urllib.request.Request(REPO_API, headers={'User-Agent': 'DELOBO-Decky-Installer/1.0', 'Accept': 'application/vnd.github+json'})
-            with urllib.request.urlopen(req, timeout=30) as r: stable = json.loads(r.read().decode('utf-8'))
-            if stable.get('draft') or stable.get('prerelease'):
-                raise RuntimeError('GitHub devolvió una publicación preliminar; se cancela la instalación.')
+            with urllib.request.urlopen(req, timeout=30) as r: releases = json.loads(r.read().decode('utf-8'))
+            stable = next((x for x in releases if not x.get('draft') and not x.get('prerelease')), None)
+            if not stable: raise RuntimeError('GitHub no devolvió una versión estable.')
             tag = stable.get('tag_name')
             if not tag: raise RuntimeError('La publicación estable no tiene tag.')
             assets = {a.get('name'): a for a in stable.get('assets', [])}
@@ -148,6 +371,18 @@ class Installer(tk.Tk):
                 if re.search(r'\bsteam\.exe\b', tasks, re.I):
                     raise RuntimeError('Steam está abierto. Cierra Steam completamente (Steam > Salir) y vuelve a ejecutar el instalador.')
             except FileNotFoundError: pass
+
+            current_tag = self.installed_version()
+            if current_tag == tag:
+                self.log_line(f'La versión {tag} ya está instalada. No se descargarán ni reemplazarán archivos.')
+                self.update_ui(90, f'{tag} ya está instalado; no hay cambios que aplicar.', f'DECKY LOADER {tag} — ACTUALIZADO')
+                self.ensure_cef(steam)
+                self.launch(steam, tag)
+                return
+            elif current_tag:
+                self.log_line(f'Actualización disponible: instalada {current_tag} → disponible {tag}.')
+            else:
+                self.log_line('No se encontró una instalación registrada; se realizará una instalación inicial.')
 
             temp_root = Path(tempfile.mkdtemp(prefix='delobo_decky_'))
             src_zip = temp_root / 'source.zip'; exe_tmp = temp_root / 'PluginLoader-win.exe'
@@ -183,26 +418,8 @@ class Installer(tk.Tk):
             self.log_line('Código fuente y ejecutable instalados.')
 
             self.update_ui(91, 'Configurando acceso remoto CEF de Steam...')
-            cef = steam / '.cef-enable-remote-debugging'
-            if cef.exists(): self.log_line('El archivo CEF ya existe; se conserva sin modificar.')
-            else:
-                try:
-                    cef.touch(exist_ok=False)
-                    self.log_line(f'Archivo CEF creado: {cef}')
-                except PermissionError:
-                    raise RuntimeError('Windows no permitió crear el archivo CEF en la carpeta de Steam. Ejecuta el instalador como administrador.')
-
-            self.update_ui(96, 'Iniciando PluginLoader...')
-            loader = SERVICES / 'PluginLoader-win.exe'
-            subprocess.Popen([str(loader)], cwd=str(SERVICES), close_fds=True)
-            self.log_line('PluginLoader-win.exe iniciado.')
-            time.sleep(2)
-            self.update_ui(99, 'Abriendo Steam en Big Picture...')
-            subprocess.Popen([str(steam / 'steam.exe'), '-dev', '-bigpicture'], cwd=str(steam), close_fds=True)
-            self.log_line('Steam iniciado con -dev -bigpicture.')
-            self.update_ui(100, f'Instalación completada: {tag}', '¡INSTALACIÓN COMPLETADA!')
-            self.log_line('Proceso finalizado. Si Decky no aparece, reinicia Steam completamente.')
-            self.after(0, lambda: messagebox.showinfo(APP_NAME, f'Decky Loader {tag} se instaló. PluginLoader y Steam se iniciaron.'))
+            self.ensure_cef(steam)
+            self.launch(steam, tag)
         except Exception as e:
             self.log_line('ERROR: ' + str(e))
             self.update_ui(self.progress['value'], 'La instalación no pudo completarse.')
@@ -211,7 +428,7 @@ class Installer(tk.Tk):
             if temp_root:
                 shutil.rmtree(temp_root, ignore_errors=True)
             self.busy = False
-            self.after(0, lambda: self.install_btn.config(state='normal', text='REINTENTAR' if self.progress['value'] < 100 else 'INSTALAR / ACTUALIZAR'))
+            self.after(0, lambda: self.install_btn.config(state='normal', text='REINTENTAR'))
 
 if __name__ == '__main__':
     if os.name != 'nt':
