@@ -11,6 +11,8 @@ SOURCE_URL = 'https://github.com/SteamDeckHomebrew/decky-loader/archive/refs/tag
 USER_HOME = Path.home()
 HOMEBREW = USER_HOME / 'homebrew'
 SERVICES = HOMEBREW / 'services'
+APP_SETTINGS_DIR = Path(os.environ.get('LOCALAPPDATA', str(USER_HOME / 'AppData' / 'Local'))) / 'DELOBO' / 'DeckyInstaller'
+APP_SETTINGS_FILE = APP_SETTINGS_DIR / 'settings.json'
 
 
 def close_existing_instances_and_services():
@@ -81,6 +83,13 @@ TRANSLATIONS = {
 'Descargando Source Code ZIP...':'Downloading Source Code ZIP...',
 'Descargando PluginLoader-win.exe...':'Downloading PluginLoader-win.exe...',
 'Preparando copia de seguridad e instalación...':'Preparing backup and installation...',
+'Detectando si corresponde instalar, actualizar o iniciar...':'Checking whether to install, update, or start...',
+'Abriendo la página de Ko-fi...':'Opening the Ko-fi page...','GitHub API limitó las consultas; versión obtenida desde la página oficial de Releases.':'GitHub API rate limit reached; version retrieved from the official Releases page.',
+'Cuenta regresiva finalizada. Iniciando Decky Loader...':'Countdown finished. Starting Decky Loader...','Cuenta regresiva cancelada. El inicio automático quedó desactivado.':'Countdown cancelled. Automatic startup has been disabled.',
+'No se pudo cargar XInput; puedes usar teclado y ratón.':'Could not load XInput; you can use the keyboard and mouse.','Mando Xbox conectado. Pulsa A o START para continuar.':'Xbox controller connected. Press A or START to continue.','Mando Xbox desconectado.':'Xbox controller disconnected.',
+'El archivo CEF ya existe; se conserva sin modificar.':'The CEF file already exists; it will be left unchanged.','PluginLoader-win.exe iniciado.':'PluginLoader-win.exe started.','Steam iniciado con -dev -bigpicture.':'Steam started with -dev -bigpicture.','Proceso finalizado.':'Process completed.','Cerrando automáticamente el instalador...':'Closing the installer automatically...',
+'Consultando GitHub Releases (se omiten las pre-releases).':'Checking GitHub Releases (pre-releases are skipped).','No hay metadatos guardados; consultando GitHub una sola vez...':'No cached release metadata; querying GitHub once...','Versión obtenida desde la página oficial de Releases (sin usar la API limitada).':'Version retrieved from the official Releases page (without using the rate-limited API).',
+'Descargando código fuente de la misma versión...':'Downloading source code for the same version...','Preparando carpeta homebrew\\services...':'Preparing the homebrew\\services folder...','Código fuente y ejecutable instalados.':'Source code and executable installed.',
 },
 'pt': {
 'INSTALADOR':'INSTALADOR','DECKY LOADER':'DECKY LOADER','ACTIVIDAD':'ATIVIDADE','LISTO':'PRONTO','ACTUALIZADO':'ATUALIZADO','CANCELADO':'CANCELADO','COMPLETADO':'CONCLUÍDO','PROCESANDO':'PROCESSANDO',
@@ -104,6 +113,13 @@ TRANSLATIONS = {
 'Descargando Source Code ZIP...':'Baixando o ZIP do código-fonte...',
 'Descargando PluginLoader-win.exe...':'Baixando PluginLoader-win.exe...',
 'Preparando copia de seguridad e instalación...':'Preparando backup e instalação...',
+'Detectando si corresponde instalar, actualizar o iniciar...':'Verificando se é necessário instalar, atualizar ou iniciar...',
+'Abriendo la página de Ko-fi...':'Abrindo a página do Ko-fi...','GitHub API limitó las consultas; versión obtenida desde la página oficial de Releases.':'O limite de consultas da API do GitHub foi atingido; versão obtida na página oficial de Releases.',
+'Cuenta regresiva finalizada. Iniciando Decky Loader...':'Contagem regressiva concluída. Iniciando o Decky Loader...','Cuenta regresiva cancelada. El inicio automático quedó desactivado.':'Contagem regressiva cancelada. A inicialização automática foi desativada.',
+'No se pudo cargar XInput; puedes usar teclado y ratón.':'Não foi possível carregar o XInput; você pode usar teclado e mouse.','Mando Xbox conectado. Pulsa A o START para continuar.':'Controle Xbox conectado. Pressione A ou START para continuar.','Mando Xbox desconectado.':'Controle Xbox desconectado.',
+'El archivo CEF ya existe; se conserva sin modificar.':'O arquivo CEF já existe; será mantido sem alterações.','PluginLoader-win.exe iniciado.':'PluginLoader-win.exe iniciado.','Steam iniciado con -dev -bigpicture.':'Steam iniciado com -dev -bigpicture.','Proceso finalizado.':'Processo concluído.','Cerrando automáticamente el instalador...':'Fechando o instalador automaticamente...',
+'Consultando GitHub Releases (se omiten las pre-releases).':'Consultando GitHub Releases (pré-lançamentos são ignorados).','No hay metadatos guardados; consultando GitHub una sola vez...':'Não há metadados salvos; consultando o GitHub uma única vez...','Versión obtenida desde la página oficial de Releases (sin usar la API limitada).':'Versão obtida na página oficial de Releases (sem usar a API limitada).',
+'Descargando código fuente de la misma versión...':'Baixando o código-fonte da mesma versão...','Preparando carpeta homebrew\\services...':'Preparando a pasta homebrew\\services...','Código fuente y ejecutable instalados.':'Código-fonte e executável instalados.',
 }}
 
 class Installer(tk.Tk):
@@ -114,12 +130,13 @@ class Installer(tk.Tk):
         self.minsize(820, 640)
         self.configure(bg='#0b1020')
         self.resizable(True, True)
-        self.language = self._detect_language()
+        self.language = self._load_saved_language() or self._detect_language()
         self.busy = False
         self.latest_release = None
         self.is_ready_to_launch = False
         self.countdown_remaining = 0
         self.countdown_after_id = None
+        self.log_messages = []
         self.controller = None
         self.controller_last_buttons = 0
         self.controller_connected = False
@@ -131,6 +148,7 @@ class Installer(tk.Tk):
         self.bind_all('<Return>', lambda e: self.start())
         self.bind_all('<space>', lambda e: self.start())
         self.bind_all('<Escape>', self._on_escape)
+        self.protocol('WM_DELETE_WINDOW', self._close_app)
         self.after(350, self.check_action_label)
 
     # Xbox / Game Bar inspired palette: charcoal, graphite and Xbox green.
@@ -154,12 +172,36 @@ class Installer(tk.Tk):
         code = loc.lower().replace('-', '_').split('_')[0]
         return code if code in ('es', 'en', 'pt') else 'en'
 
+    def _load_saved_language(self):
+        """Load the user's last selected language; None means use Windows locale."""
+        try:
+            with APP_SETTINGS_FILE.open('r', encoding='utf-8') as f:
+                saved = json.load(f).get('language')
+            return saved if saved in ('es', 'en', 'pt') else None
+        except (OSError, ValueError, TypeError, AttributeError):
+            return None
+
+    def _save_language(self):
+        """Persist the selected language outside the install folder."""
+        try:
+            APP_SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
+            temp_file = APP_SETTINGS_FILE.with_suffix('.tmp')
+            with temp_file.open('w', encoding='utf-8') as f:
+                json.dump({'language': self.language}, f, ensure_ascii=False, indent=2)
+            temp_file.replace(APP_SETTINGS_FILE)
+        except OSError as exc:
+            try:
+                self.log_line(f'No se pudo guardar el idioma: {exc}')
+            except Exception:
+                pass
+
     def tr(self, text):
         return TRANSLATIONS.get(self.language, {}).get(text, text)
 
     def _change_language(self, _value=None):
         selected = self.language_choice.get()
         self.language = {'Español':'es', 'English':'en', 'Português':'pt'}.get(selected, self.language)
+        self._save_language()
         self._refresh_language()
 
     def _refresh_language(self):
@@ -168,6 +210,7 @@ class Installer(tk.Tk):
         self.activity_title.config(text=self.tr('ACTIVIDAD'))
         hints = {'es':'MANDO: A / START = INICIAR  •  B = CANCELAR CUENTA ATRÁS  •  X = CAFÉ  •  ESC = CANCELAR', 'en':'CONTROLLER: A / START = START  •  B = CANCEL COUNTDOWN  •  X = COFFEE  •  ESC = CANCEL', 'pt':'CONTROLE: A / START = INICIAR  •  B = CANCELAR CONTAGEM  •  X = CAFÉ  •  ESC = CANCELAR'}
         self.hint_label.config(text=hints[self.language])
+        self._render_log()
         self.controller_status.config(text=self.tr('MANDO: BUSCANDO...') if not self.controller_connected else self.tr('MANDO XBOX: CONECTADO'))
         self.version.config(text=self.tr('INSTALADOR'))
         if self.is_ready_to_launch and self.countdown_after_id is not None:
@@ -386,7 +429,7 @@ class Installer(tk.Tk):
         self.action_label = label
         self.is_ready_to_launch = (label == 'INICIAR')
         self.install_btn.config(text=self.tr(label), state='normal')
-        self.status.config(text=detail)
+        self.status.config(text=self._translate_log(detail))
         self.version.config(text=self.tr('INSTALADOR'))
         if self.is_ready_to_launch:
             self.progress['value'] = 100
@@ -431,10 +474,14 @@ class Installer(tk.Tk):
         self.log_line('Cuenta regresiva cancelada. El inicio automático quedó desactivado.')
         return True
 
+    def _close_app(self):
+        self._save_language()
+        self.destroy()
+
     def _on_escape(self, event=None):
         if self.cancel_countdown():
             return 'break'
-        self.destroy()
+        self._close_app()
         return 'break'
 
     def _activate_focused(self):
@@ -499,12 +546,82 @@ class Installer(tk.Tk):
             pass
         self.after(100, self._poll_controller)
 
+    def _translate_log(self, msg):
+        translated = self.tr(msg)
+        if translated != msg:
+            return translated
+        lang = self.language
+        # Dynamic log entries: preserve values such as version, path and DLL name.
+        patterns = {
+            'en': [
+                (r'^No se pudo guardar el idioma: (.*)$', 'Could not save language: {}'),
+                (r'^No se pudo abrir Ko-fi: (.*)$', 'Could not open Ko-fi: {}'),
+                (r'^No se pudo verificar la versión \((.*)\)\. Puedes reintentar\.$', 'Could not verify the version ({}). You can retry.'),
+                (r'^No se detectó Decky Loader\. Se instalará (.*)\.$', 'Decky Loader was not detected. Version {} will be installed.'),
+                (r'^Decky Loader (.*) ya está instalado y actualizado\.$', 'Decky Loader {} is already installed and up to date.'),
+                (r'^Actualización disponible: (.*) → (.*)\.$', 'Update available: {} → {}.'),
+                (r'^Se comprobaron y cerraron las instancias anteriores del instalador\.$', 'Previous installer instances were checked and closed.'),
+                (r'^No se pudo comprobar otra instancia del instalador: (.*)$', 'Could not check for another installer instance: {}'),
+                (r'^(Steam|PluginLoader) estaba abierto y se cerró automáticamente\.$', '{} was running and was closed automatically.'),
+                (r'^(Steam|PluginLoader) no estaba abierto\.$', '{} was not running.'),
+                (r'^Comprobación de (Steam|PluginLoader) completada\.$', '{} check completed.'),
+                (r'^No se pudo cerrar (Steam|PluginLoader): (.*)$', 'Could not close {}: {}'),
+                (r'^Soporte de mando Xbox disponible \( (.*) \)$', 'Xbox controller support available ({}).'),
+                (r'^Soporte de mando Xbox disponible \((.*)\)\.$', 'Xbox controller support available ({}).'),
+                (r'^Archivo CEF creado: (.*)$', 'CEF file created: {}'),
+                (r'^Versión estable: (.*)$', 'Stable version: {}'),
+                (r'^Steam detectado: (.*)$', 'Steam detected: {}'),
+                (r'^La versión (.*) ya está instalada\. No se descargarán ni reemplazarán archivos\.$', 'Version {} is already installed. No files will be downloaded or replaced.'),
+                (r'^Actualización disponible: instalada (.*) → disponible (.*)\.$', 'Update available: installed {} → available {}.'),
+                (r'^Copia de seguridad creada: (.*)$', 'Backup created: {}'),
+                (r'^ERROR: (.*)$', 'ERROR: {}'),
+            ],
+            'pt': [
+                (r'^No se pudo guardar el idioma: (.*)$', 'Não foi possível salvar o idioma: {}'),
+                (r'^No se pudo abrir Ko-fi: (.*)$', 'Não foi possível abrir o Ko-fi: {}'),
+                (r'^No se pudo verificar la versión \((.*)\)\. Puedes reintentar\.$', 'Não foi possível verificar a versão ({}). Você pode tentar novamente.'),
+                (r'^No se detectó Decky Loader\. Se instalará (.*)\.$', 'O Decky Loader não foi detectado. A versão {} será instalada.'),
+                (r'^Decky Loader (.*) ya está instalado y actualizado\.$', 'O Decky Loader {} já está instalado e atualizado.'),
+                (r'^Actualización disponible: (.*) → (.*)\.$', 'Atualização disponível: {} → {}.'),
+                (r'^Se comprobaron y cerraron las instancias anteriores del instalador\.$', 'As instâncias anteriores do instalador foram verificadas e fechadas.'),
+                (r'^No se pudo comprobar otra instancia del instalador: (.*)$', 'Não foi possível verificar outra instância do instalador: {}'),
+                (r'^(Steam|PluginLoader) estaba abierto y se cerró automáticamente\.$', '{} estava aberto e foi fechado automaticamente.'),
+                (r'^(Steam|PluginLoader) no estaba abierto\.$', '{} não estava aberto.'),
+                (r'^Comprobación de (Steam|PluginLoader) completada\.$', 'Verificação de {} concluída.'),
+                (r'^No se pudo cerrar (Steam|PluginLoader): (.*)$', 'Não foi possível fechar {}: {}'),
+                (r'^Soporte de mando Xbox disponible \((.*)\)\.$', 'Suporte ao controle Xbox disponível ({}).'),
+                (r'^Archivo CEF creado: (.*)$', 'Arquivo CEF criado: {}'),
+                (r'^Versión estable: (.*)$', 'Versão estável: {}'),
+                (r'^Steam detectado: (.*)$', 'Steam detectado: {}'),
+                (r'^La versión (.*) ya está instalada\. No se descargarán ni reemplazarán archivos\.$', 'A versão {} já está instalada. Nenhum arquivo será baixado ou substituído.'),
+                (r'^Actualización disponible: instalada (.*) → disponible (.*)\.$', 'Atualização disponível: instalada {} → disponível {}.'),
+                (r'^Copia de seguridad creada: (.*)$', 'Backup criado: {}'),
+                (r'^ERROR: (.*)$', 'ERRO: {}'),
+            ],
+        }
+        if lang in patterns:
+            for pattern, template in patterns[lang]:
+                match = re.match(pattern, msg)
+                if match:
+                    return template.format(*match.groups())
+        return msg
+
     def log_line(self, msg):
-        self.after(0, self._append_log, self.tr(msg))
+        # Store source-language messages so the whole activity history can be
+        # translated again immediately when the user changes the language.
+        self.after(0, self._append_log, msg)
 
     def _append_log(self, msg):
+        self.log_messages.append(msg)
+        self._render_log()
+
+    def _render_log(self):
+        if not hasattr(self, 'log'):
+            return
         self.log.configure(state='normal')
-        self.log.insert('end', msg + '\n')
+        self.log.delete('1.0', 'end')
+        for raw in self.log_messages:
+            self.log.insert('end', self._translate_log(raw) + '\n')
         self.log.see('end')
         self.log.configure(state='disabled')
 
