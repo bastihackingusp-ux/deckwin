@@ -1,5 +1,5 @@
 
-name: Build DELOBO Decky Installer (Windows)
+name: Build DeckyInstaller (Windows)
 
 on:
   workflow_dispatch:
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    name: Compile Windows EXE
+    name: Compile DeckyInstaller EXE
     runs-on: windows-latest
     timeout-minutes: 20
 
@@ -32,29 +32,29 @@ jobs:
         run: python -m pip install --upgrade pip pyinstaller
 
       - name: Check Python syntax
-        run: python -m py_compile DELOBO_Decky_Installer.py
+        run: python -m py_compile DeckyInstaller.py
 
       - name: Compile Windows EXE
-        run: pyinstaller --noconfirm --clean --onefile --windowed --name DELOBO-Decky-Installer DELOBO_Decky_Installer.py
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name DeckyInstaller DeckyInstaller.py
 
       - name: Verify executable
         shell: pwsh
         run: |
-          $exe = "dist/DELOBO-Decky-Installer.exe"
+          $exe = "dist/DeckyInstaller.exe"
           if (!(Test-Path $exe)) { throw "EXE not generated" }
           if ((Get-Item $exe).Length -lt 100000) { throw "EXE incomplete" }
 
-      - name: Upload executable as artifact
+      - name: Upload executable
         uses: actions/upload-artifact@v4
         with:
-          name: DELOBO-Decky-Installer-Windows
-          path: dist/DELOBO-Decky-Installer.exe
+          name: DeckyInstaller-Windows
+          path: dist/DeckyInstaller.exe
           if-no-files-found: error
           retention-days: 30
 
-      - name: Attach EXE to GitHub Release
+      - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@v2
         with:
-          files: dist/DELOBO-Decky-Installer.exe
+          files: dist/DeckyInstaller.exe
           generate_release_notes: true
