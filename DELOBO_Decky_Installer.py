@@ -126,10 +126,19 @@ class Installer(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(APP_NAME)
+        # Ventana centrada, de tamaño fijo y sin barra de título/botones
+        # estándar de Windows (minimizar, maximizar y cerrar).
         self.geometry('900x700')
-        self.minsize(820, 640)
+        self.resizable(False, False)
+        self.overrideredirect(True)
         self.configure(bg='#0b1020')
-        self.resizable(True, True)
+        self.update_idletasks()
+        screen_w = self.winfo_screenwidth()
+        screen_h = self.winfo_screenheight()
+        window_w, window_h = 900, 700
+        pos_x = max(0, (screen_w - window_w) // 2)
+        pos_y = max(0, (screen_h - window_h) // 2)
+        self.geometry(f'{window_w}x{window_h}+{pos_x}+{pos_y}')
         self.language = self._load_saved_language() or self._detect_language()
         self.busy = False
         self.latest_release = None
@@ -148,6 +157,7 @@ class Installer(tk.Tk):
         self.bind_all('<Return>', lambda e: self.start())
         self.bind_all('<space>', lambda e: self.start())
         self.bind_all('<Escape>', self._on_escape)
+        self.bind_all('<Alt-F4>', lambda e: self._close_app())
         self.protocol('WM_DELETE_WINDOW', self._close_app)
         self.after(350, self.check_action_label)
 
