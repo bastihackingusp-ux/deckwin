@@ -1,4 +1,3 @@
-::: {align="center"}
 # 🎮 DELOBO Decky Loader Installer
 
 **A clean, controller-friendly Windows installer and launcher for Decky
@@ -217,13 +216,11 @@ directory:
 
 If you find this project useful, you can support its development:
 
-::: {align="center"}
 [![Buy Me a
 Coffee](https://img.shields.io/badge/Support%20on-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/delobo)
 :::
 
 ------------------------------------------------------------------------
 
-::: {align="center"}
 **Made with ❤️ by DELOBO**
 :::
