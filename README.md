@@ -1,4 +1,4 @@
-# 🎮 DELOBO Decky Loader Installer
+# 🎮 Decky Loader Installer | By: Delobo
 
 **A clean, controller-friendly Windows installer and launcher for Decky
 Loader.**
