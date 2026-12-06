@@ -1,4 +1,4 @@
-import os, sys, json, shutil, zipfile, tempfile, threading, subprocess, time, hashlib, urllib.request, urllib.error, winreg, re, ctypes, webbrowser
+import os, sys, json, shutil, zipfile, tempfile, threading, subprocess, time, hashlib, urllib.request, urllib.error, winreg, re, ctypes, webbrowser, locale
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -57,6 +57,55 @@ def close_existing_instances_and_services():
             messages.append(f'No se pudo cerrar {label}: {exc}')
     return messages
 
+LANGUAGE_NAMES = {'es': 'Español', 'en': 'English', 'pt': 'Português'}
+TRANSLATIONS = {
+'en': {
+'INSTALADOR':'INSTALLER','DECKY LOADER':'DECKY LOADER','ACTIVIDAD':'ACTIVITY','LISTO':'READY','ACTUALIZADO':'UP TO DATE','CANCELADO':'CANCELLED','COMPLETADO':'COMPLETED','PROCESANDO':'PROCESSING',
+'INVÍTAME A UN CAFÉ':'BUY ME A COFFEE','PREPARADO PARA INSTALAR':'READY TO INSTALL','MANDO: BUSCANDO...':'CONTROLLER: SEARCHING...','MANDO XBOX: CONECTADO':'XBOX CONTROLLER: CONNECTED','MANDO: DESCONECTADO':'CONTROLLER: DISCONNECTED',
+'COMPROBANDO VERSIÓN...':'CHECKING VERSION...','INICIAR':'START','INSTALAR':'INSTALL','ACTUALIZAR':'UPDATE','REINTENTAR':'RETRY',
+'Comprueba la última versión estable de Decky Loader.':'Checking the latest stable version of Decky Loader.',
+'Decky Loader está actualizado. Inicio automático en {n} segundos. Pulsa B o ESC para cancelar.':'Decky Loader is up to date. Auto-start in {n} seconds. Press B or ESC to cancel.',
+'Inicio automático cancelado. Pulsa INICIAR o A / START cuando quieras.':'Auto-start cancelled. Press START or A whenever you are ready.',
+'Instalación actualizada. Inicio automático en 7 segundos; pulsa B o ESC para cancelar.':'Installation is up to date. Auto-starting in 7 seconds; press B or ESC to cancel.',
+'Cuenta regresiva finalizada. Iniciando Decky Loader...':'Countdown finished. Starting Decky Loader...',
+'Cuenta regresiva cancelada. El inicio automático quedó desactivado.':'Countdown cancelled. Automatic startup is disabled.',
+'Preparando instalación o inicio de Decky Loader...':'Preparing Decky Loader installation or startup...',
+'Este programa está diseñado para Windows 10/11.':'This application is designed for Windows 10/11.',
+'No se pudo consultar GitHub; al continuar se comprobará de nuevo.':'Could not check GitHub; it will be checked again when you continue.',
+'No se pudo verificar la versión ({exc}). Puedes reintentar.':'Could not verify the version ({exc}). You can retry.',
+'No se pudo cargar XInput; puedes usar teclado y ratón.':'Could not load XInput; you can use the keyboard and mouse.',
+'La instalación no pudo completarse.':'Installation could not be completed.',
+'Buscando la última publicación estable en GitHub...':'Checking the latest stable release on GitHub...',
+'Cerrando procesos anteriores...':'Closing previous processes...',
+'Configurando acceso remoto CEF de Steam...':'Configuring Steam CEF remote access...',
+'Descargando Source Code ZIP...':'Downloading Source Code ZIP...',
+'Descargando PluginLoader-win.exe...':'Downloading PluginLoader-win.exe...',
+'Preparando copia de seguridad e instalación...':'Preparing backup and installation...',
+},
+'pt': {
+'INSTALADOR':'INSTALADOR','DECKY LOADER':'DECKY LOADER','ACTIVIDAD':'ATIVIDADE','LISTO':'PRONTO','ACTUALIZADO':'ATUALIZADO','CANCELADO':'CANCELADO','COMPLETADO':'CONCLUÍDO','PROCESANDO':'PROCESSANDO',
+'INVÍTAME A UN CAFÉ':'PAGUE-ME UM CAFÉ','PREPARADO PARA INSTALAR':'PRONTO PARA INSTALAR','MANDO: BUSCANDO...':'CONTROLE: PROCURANDO...','MANDO XBOX: CONECTADO':'CONTROLE XBOX: CONECTADO','MANDO: DESCONECTADO':'CONTROLE: DESCONECTADO',
+'COMPROBANDO VERSIÓN...':'VERIFICANDO VERSÃO...','INICIAR':'INICIAR','INSTALAR':'INSTALAR','ACTUALIZAR':'ATUALIZAR','REINTENTAR':'TENTAR NOVAMENTE',
+'Comprueba la última versión estable de Decky Loader.':'Verificando a versão estável mais recente do Decky Loader.',
+'Decky Loader está actualizado. Inicio automático en {n} segundos. Pulsa B o ESC para cancelar.':'O Decky Loader está atualizado. Início automático em {n} segundos. Pressione B ou ESC para cancelar.',
+'Inicio automático cancelado. Pulsa INICIAR o A / START cuando quieras.':'Início automático cancelado. Pressione INICIAR ou A / START quando quiser.',
+'Instalación actualizada. Inicio automático en 7 segundos; pulsa B o ESC para cancelar.':'Instalação atualizada. Início automático em 7 segundos; pressione B ou ESC para cancelar.',
+'Cuenta regresiva finalizada. Iniciando Decky Loader...':'Contagem regressiva concluída. Iniciando Decky Loader...',
+'Cuenta regresiva cancelada. El inicio automático quedó desactivado.':'Contagem regressiva cancelada. O início automático foi desativado.',
+'Preparando instalación o inicio de Decky Loader...':'Preparando a instalação ou inicialização do Decky Loader...',
+'Este programa está diseñado para Windows 10/11.':'Este aplicativo foi desenvolvido para Windows 10/11.',
+'No se pudo consultar GitHub; al continuar se comprobará de nuevo.':'Não foi possível consultar o GitHub; uma nova verificação será feita ao continuar.',
+'No se pudo verificar la versión ({exc}). Puedes reintentar.':'Não foi possível verificar a versão ({exc}). Você pode tentar novamente.',
+'No se pudo cargar XInput; puedes usar teclado y ratón.':'Não foi possível carregar o XInput; você pode usar teclado e mouse.',
+'La instalación no pudo completarse.':'Não foi possível concluir a instalação.',
+'Buscando la última publicación estable en GitHub...':'Verificando a versão estável mais recente no GitHub...',
+'Cerrando procesos anteriores...':'Fechando processos anteriores...',
+'Configurando acceso remoto CEF de Steam...':'Configurando o acesso remoto CEF do Steam...',
+'Descargando Source Code ZIP...':'Baixando o ZIP do código-fonte...',
+'Descargando PluginLoader-win.exe...':'Baixando PluginLoader-win.exe...',
+'Preparando copia de seguridad e instalación...':'Preparando backup e instalação...',
+}}
+
 class Installer(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -65,6 +114,7 @@ class Installer(tk.Tk):
         self.minsize(820, 640)
         self.configure(bg='#0b1020')
         self.resizable(True, True)
+        self.language = self._detect_language()
         self.busy = False
         self.latest_release = None
         self.is_ready_to_launch = False
@@ -75,6 +125,7 @@ class Installer(tk.Tk):
         self.controller_connected = False
         self._style()
         self._ui()
+        self._refresh_language()
         self._init_xinput()
         self.after(120, self._poll_controller)
         self.bind_all('<Return>', lambda e: self.start())
@@ -91,6 +142,42 @@ class Installer(tk.Tk):
     WHITE = '#f3f3f3'
     MUTED = '#a7b0b5'
     BORDER = '#343b40'
+
+    def _detect_language(self):
+        """Use the Windows/system locale as the initial interface language."""
+        try:
+            loc = locale.getlocale()[0] or ''
+        except Exception:
+            loc = ''
+        if not loc:
+            loc = os.environ.get('LANG', '')
+        code = loc.lower().replace('-', '_').split('_')[0]
+        return code if code in ('es', 'en', 'pt') else 'en'
+
+    def tr(self, text):
+        return TRANSLATIONS.get(self.language, {}).get(text, text)
+
+    def _change_language(self, _value=None):
+        selected = self.language_choice.get()
+        self.language = {'Español':'es', 'English':'en', 'Português':'pt'}.get(selected, self.language)
+        self._refresh_language()
+
+    def _refresh_language(self):
+        self.title(self.tr(APP_NAME))
+        self.kofi_btn.config(text='☕  ' + self.tr('INVÍTAME A UN CAFÉ'))
+        self.activity_title.config(text=self.tr('ACTIVIDAD'))
+        hints = {'es':'MANDO: A / START = INICIAR  •  B = CANCELAR CUENTA ATRÁS  •  X = CAFÉ  •  ESC = CANCELAR', 'en':'CONTROLLER: A / START = START  •  B = CANCEL COUNTDOWN  •  X = COFFEE  •  ESC = CANCEL', 'pt':'CONTROLE: A / START = INICIAR  •  B = CANCELAR CONTAGEM  •  X = CAFÉ  •  ESC = CANCELAR'}
+        self.hint_label.config(text=hints[self.language])
+        self.controller_status.config(text=self.tr('MANDO: BUSCANDO...') if not self.controller_connected else self.tr('MANDO XBOX: CONECTADO'))
+        self.version.config(text=self.tr('INSTALADOR'))
+        if self.is_ready_to_launch and self.countdown_after_id is not None:
+            self._show_countdown_status()
+        elif hasattr(self, 'action_label'):
+            self.install_btn.config(text=self.tr(self.action_label))
+
+    def _show_countdown_status(self):
+        n = self.countdown_remaining + 1 if self.countdown_after_id is not None else self.countdown_remaining
+        self.status.config(text=self.tr('Decky Loader está actualizado. Inicio automático en {n} segundos. Pulsa B o ESC para cancelar.').format(n=max(0,n)))
 
     def _style(self):
         s = ttk.Style(self)
@@ -119,23 +206,27 @@ class Installer(tk.Tk):
         tk.Label(brand, text='ecky Loader', fg=self.WHITE, bg=self.BG,
                  font=('Segoe UI Semibold', 25)).pack(anchor='w', pady=(3, 0))
         self.kofi_btn = tk.Button(
-            header, text='☕  INVÍTAME A UN CAFÉ', command=self.open_kofi,
+            header, text='☕  ' + self.tr('INVÍTAME A UN CAFÉ'), command=self.open_kofi,
             bg=self.PANEL_ALT, activebackground=self.GREEN, fg='#8bd98b',
             activeforeground='white', relief='flat', bd=0, padx=16, pady=10,
             font=('Segoe UI Semibold', 9), cursor='hand2',
             highlightthickness=1, highlightbackground=self.GREEN
         )
         self.kofi_btn.pack(side='right', anchor='center')
+        self.language_choice = tk.StringVar(value=LANGUAGE_NAMES[self.language])
+        self.language_menu = ttk.Combobox(header, textvariable=self.language_choice, values=list(LANGUAGE_NAMES.values()), state='readonly', width=11)
+        self.language_menu.pack(side='right', padx=(0, 10))
+        self.language_menu.bind('<<ComboboxSelected>>', self._change_language)
 
         hero = tk.Frame(root, bg=self.PANEL, padx=22, pady=20,
                         highlightthickness=1, highlightbackground=self.BORDER)
         hero.pack(fill='x')
-        self.version = tk.Label(hero, text='PREPARADO PARA INSTALAR',
+        self.version = tk.Label(hero, text=self.tr('INSTALADOR'),
                                 fg=self.WHITE, bg=self.PANEL,
                                 font=('Segoe UI Semibold', 15))
         self.version.pack(anchor='w')
         self.status = tk.Label(hero,
-                               text='Comprueba la última versión estable de Decky Loader.',
+                               text=self.tr('Comprueba la última versión estable de Decky Loader.'),
                                fg=self.MUTED, bg=self.PANEL,
                                font=('Segoe UI', 10))
         self.status.pack(anchor='w', pady=(7, 17))
@@ -147,23 +238,24 @@ class Installer(tk.Tk):
         self.percent = tk.Label(row, text='0%', fg='#75c875', bg=self.PANEL,
                                 font=('Segoe UI Semibold', 10))
         self.percent.pack(side='right')
-        self.stage = tk.Label(row, text='LISTO', fg=self.MUTED, bg=self.PANEL,
+        self.stage = tk.Label(row, text=self.tr('LISTO'), fg=self.MUTED, bg=self.PANEL,
                               font=('Segoe UI Semibold', 9))
         self.stage.pack(side='left')
 
-        hint = tk.Label(root, text='MANDO: A / START = INICIAR  •  B = CANCELAR CUENTA ATRÁS  •  X = CAFÉ  •  ESC = CANCELAR',
+        self.hint_label = tk.Label(root, text='MANDO: A / START = INICIAR  •  B = CANCELAR CUENTA ATRÁS  •  X = CAFÉ  •  ESC = CANCELAR',
                          fg='#75c875', bg=self.BG,
                          font=('Segoe UI Semibold', 9))
-        hint.pack(anchor='w', pady=(14, 12))
+        self.hint_label.pack(anchor='w', pady=(14, 12))
 
         log_wrap = tk.Frame(root, bg=self.PANEL, padx=1, pady=1,
                             highlightthickness=1, highlightbackground=self.BORDER)
         log_wrap.pack(fill='both', expand=True)
         log_head = tk.Frame(log_wrap, bg=self.PANEL_ALT, padx=13, pady=9)
         log_head.pack(fill='x')
-        tk.Label(log_head, text='ACTIVIDAD', fg=self.WHITE, bg=self.PANEL_ALT,
-                 font=('Segoe UI Semibold', 9)).pack(side='left')
-        self.controller_status = tk.Label(log_head, text='MANDO: BUSCANDO...',
+        self.activity_title = tk.Label(log_head, text=self.tr('ACTIVIDAD'), fg=self.WHITE, bg=self.PANEL_ALT,
+                 font=('Segoe UI Semibold', 9))
+        self.activity_title.pack(side='left')
+        self.controller_status = tk.Label(log_head, text=self.tr('MANDO: BUSCANDO...'),
                                           fg=self.MUTED, bg=self.PANEL_ALT,
                                           font=('Segoe UI Semibold', 8))
         self.controller_status.pack(side='right')
@@ -176,7 +268,7 @@ class Installer(tk.Tk):
         bottom = tk.Frame(root, bg=self.BG)
         bottom.pack(fill='x', pady=(16, 0))
         self.install_btn = tk.Button(
-            bottom, text='COMPROBANDO VERSIÓN...',
+            bottom, text=self.tr('COMPROBANDO VERSIÓN...'),
             command=self.start, bg=self.GREEN, activebackground=self.GREEN_HOVER,
             fg='white', activeforeground='white', relief='flat', bd=0,
             padx=20, pady=17, font=('Segoe UI Semibold', 12),
@@ -293,20 +385,20 @@ class Installer(tk.Tk):
             return
         self.action_label = label
         self.is_ready_to_launch = (label == 'INICIAR')
-        self.install_btn.config(text=label, state='normal')
+        self.install_btn.config(text=self.tr(label), state='normal')
         self.status.config(text=detail)
-        self.version.config(text='INSTALADOR')
+        self.version.config(text=self.tr('INSTALADOR'))
         if self.is_ready_to_launch:
             self.progress['value'] = 100
             self.percent.config(text='100%')
-            self.stage.config(text='ACTUALIZADO')
+            self.stage.config(text=self.tr('ACTUALIZADO'))
             self.log_line('Instalación actualizada. Inicio automático en 7 segundos; pulsa B o ESC para cancelar.')
             self.countdown_remaining = 7
             self._countdown_tick()
         else:
             self.progress['value'] = 0
             self.percent.config(text='0%')
-            self.stage.config(text='LISTO')
+            self.stage.config(text=self.tr('LISTO'))
         self.log_line(detail)
 
     def _countdown_tick(self):
@@ -317,8 +409,8 @@ class Installer(tk.Tk):
             self.log_line('Cuenta regresiva finalizada. Iniciando Decky Loader...')
             self.start()
             return
-        self.install_btn.config(text=f'INICIAR ({self.countdown_remaining})')
-        self.status.config(text=f'Decky Loader está actualizado. Inicio automático en {self.countdown_remaining} segundos. Pulsa B o ESC para cancelar.')
+        self.install_btn.config(text=f"{self.tr('INICIAR')} ({self.countdown_remaining})")
+        self.status.config(text=self.tr('Decky Loader está actualizado. Inicio automático en {n} segundos. Pulsa B o ESC para cancelar.').format(n=self.countdown_remaining + 1))
         self.countdown_remaining -= 1
         self.countdown_after_id = self.after(1000, self._countdown_tick)
 
@@ -333,9 +425,9 @@ class Installer(tk.Tk):
             self.countdown_after_id = None
         self.is_ready_to_launch = False
         self.countdown_remaining = 0
-        self.install_btn.config(text='INICIAR', state='normal')
-        self.status.config(text='Inicio automático cancelado. Pulsa INICIAR o A / START cuando quieras.')
-        self.stage.config(text='CANCELADO')
+        self.install_btn.config(text=self.tr('INICIAR'), state='normal')
+        self.status.config(text=self.tr('Inicio automático cancelado. Pulsa INICIAR o A / START cuando quieras.'))
+        self.stage.config(text=self.tr('CANCELADO'))
         self.log_line('Cuenta regresiva cancelada. El inicio automático quedó desactivado.')
         return True
 
@@ -386,7 +478,7 @@ class Installer(tk.Tk):
                 if connected:
                     buttons = state.Gamepad.wButtons
                     if not self.controller_connected:
-                        self.controller_status.config(text='MANDO XBOX: CONECTADO', fg='#75c875')
+                        self.controller_status.config(text=self.tr('MANDO XBOX: CONECTADO'), fg='#75c875')
                         self.log_line('Mando Xbox conectado. Pulsa A o START para continuar.')
                     self.controller_connected = True
                     pressed = buttons & ~self.controller_last_buttons
@@ -399,7 +491,7 @@ class Installer(tk.Tk):
                     self.controller_last_buttons = buttons
                 else:
                     if self.controller_connected:
-                        self.controller_status.config(text='MANDO: DESCONECTADO', fg=self.MUTED)
+                        self.controller_status.config(text=self.tr('MANDO: DESCONECTADO'), fg=self.MUTED)
                         self.log_line('Mando Xbox desconectado.')
                     self.controller_connected = False
                     self.controller_last_buttons = 0
@@ -408,7 +500,7 @@ class Installer(tk.Tk):
         self.after(100, self._poll_controller)
 
     def log_line(self, msg):
-        self.after(0, self._append_log, msg)
+        self.after(0, self._append_log, self.tr(msg))
 
     def _append_log(self, msg):
         self.log.configure(state='normal')
@@ -420,7 +512,7 @@ class Installer(tk.Tk):
         def apply():
             self.progress['value'] = pct
             self.percent.config(text=f'{pct}%')
-            self.status.config(text=status)
+            self.status.config(text=self.tr(status))
             self.stage.config(text=('COMPLETADO' if pct >= 100 else 'PROCESANDO' if pct > 0 else 'LISTO'))
             if title: self.version.config(text=title)
         self.after(0, apply)
@@ -435,8 +527,8 @@ class Installer(tk.Tk):
             self.countdown_after_id = None
         self.is_ready_to_launch = False
         self.busy = True
-        self.install_btn.config(state='disabled', text='EJECUTANDO...')
-        self.status.config(text='Preparando instalación o inicio de Decky Loader...')
+        self.install_btn.config(state='disabled', text={'es':'EJECUTANDO...', 'en':'RUNNING...', 'pt':'EXECUTANDO...'}[self.language])
+        self.status.config(text=self.tr('Preparando instalación o inicio de Decky Loader...'))
         threading.Thread(target=self.worker, daemon=True).start()
 
     def get_steam_path(self):
@@ -598,7 +690,7 @@ class Installer(tk.Tk):
             if temp_root:
                 shutil.rmtree(temp_root, ignore_errors=True)
             self.busy = False
-            self.after(0, lambda: self.install_btn.config(state='normal', text='REINTENTAR'))
+            self.after(0, lambda: self.install_btn.config(state='normal', text=self.tr('REINTENTAR')))
 
 if __name__ == '__main__':
     if os.name != 'nt':
