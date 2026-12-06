@@ -7,12 +7,14 @@ on:
     branches:
       - main
       - master
+    tags:
+      - 'v*'
     paths:
       - 'DELOBO_Decky_Installer.py'
       - '.github/workflows/build-windows.yml'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -45,10 +47,17 @@ jobs:
           if (!(Test-Path $exe)) { throw "EXE not generated" }
           if ((Get-Item $exe).Length -lt 100000) { throw "EXE incomplete" }
 
-      - name: Upload executable
+      - name: Upload executable as artifact
         uses: actions/upload-artifact@v4
         with:
           name: DELOBO-Decky-Installer-Windows
           path: dist/DELOBO-Decky-Installer.exe
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/DELOBO-Decky-Installer.exe
+          generate_release_notes: true
