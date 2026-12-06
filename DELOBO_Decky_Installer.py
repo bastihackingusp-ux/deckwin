@@ -14,6 +14,27 @@ SERVICES = HOMEBREW / 'services'
 APP_SETTINGS_DIR = Path(os.environ.get('LOCALAPPDATA', str(USER_HOME / 'AppData' / 'Local'))) / 'DELOBO' / 'DeckyInstaller'
 APP_SETTINGS_FILE = APP_SETTINGS_DIR / 'settings.json'
 
+# Oculta las ventanas de consola de procesos auxiliares en Windows.
+_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+_STARTUPINFO = None
+if os.name == 'nt':
+    _STARTUPINFO = subprocess.STARTUPINFO()
+    _STARTUPINFO.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    _STARTUPINFO.wShowWindow = subprocess.SW_HIDE
+
+
+def _hidden_subprocess_kwargs():
+    """Hide helper console windows such as PowerShell and taskkill."""
+    kwargs = {'creationflags': _NO_WINDOW}
+    if _STARTUPINFO is not None:
+        kwargs['startupinfo'] = _STARTUPINFO
+    return kwargs
+
+
+def _hidden_console_process_kwargs():
+    """Prevent a console executable from creating a visible console window."""
+    return {'creationflags': _NO_WINDOW}
+
 
 def close_existing_instances_and_services():
     """Close older copies of this installer plus Steam and PluginLoader on Windows."""
@@ -36,7 +57,8 @@ def close_existing_instances_and_services():
             "foreach ($p in $target) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }"
         )
         subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12, check=False)
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12, check=False,
+                       **_hidden_subprocess_kwargs())
         messages.append('Se comprobaron y cerraron las instancias anteriores del instalador.')
     except Exception as exc:
         messages.append(f'No se pudo comprobar otra instancia del instalador: {exc}')
@@ -47,7 +69,7 @@ def close_existing_instances_and_services():
         try:
             result = subprocess.run(['taskkill', '/IM', image_name, '/T', '/F'],
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    text=True, timeout=15, check=False)
+                                    text=True, timeout=15, check=False, **_hidden_subprocess_kwargs())
             output = (result.stdout or '').lower()
             if result.returncode == 0:
                 messages.append(f'{label} estaba abierto y se cerró automáticamente.')
@@ -149,6 +171,8 @@ class Installer(tk.Tk):
         self.controller = None
         self.controller_last_buttons = 0
         self.controller_connected = False
+        self.controller_b_hold_started = None
+        self.controller_b_hold_close_triggered = False
         self._style()
         self._ui()
         self._refresh_language()
@@ -539,10 +563,22 @@ class Installer(tk.Tk):
                         self.log_line('Mando Xbox conectado. Pulsa A o START para continuar.')
                     self.controller_connected = True
                     pressed = buttons & ~self.controller_last_buttons
+                    b_is_down = bool(buttons & 0x2000)
                     if pressed & 0x4000:  # X button
                         self.open_kofi()
-                    if pressed & 0x2000:  # B button cancels auto-start countdown
+                    if pressed & 0x2000:  # A short B press still cancels auto-start
                         self.cancel_countdown()
+                        self.controller_b_hold_started = time.monotonic()
+                        self.controller_b_hold_close_triggered = False
+                    if b_is_down and self.controller_b_hold_started is not None:
+                        if (not self.controller_b_hold_close_triggered and
+                                time.monotonic() - self.controller_b_hold_started >= 5.0):
+                            self.controller_b_hold_close_triggered = True
+                            self._close_app()
+                            return
+                    elif not b_is_down:
+                        self.controller_b_hold_started = None
+                        self.controller_b_hold_close_triggered = False
                     if pressed & (0x1000 | 0x0010):  # A or Start
                         self.start()
                     self.controller_last_buttons = buttons
@@ -552,9 +588,15 @@ class Installer(tk.Tk):
                         self.log_line('Mando Xbox desconectado.')
                     self.controller_connected = False
                     self.controller_last_buttons = 0
+                    self.controller_b_hold_started = None
+                    self.controller_b_hold_close_triggered = False
         except Exception:
             pass
-        self.after(100, self._poll_controller)
+        try:
+            if self.winfo_exists():
+                self.after(100, self._poll_controller)
+        except tk.TclError:
+            pass
 
     def _translate_log(self, msg):
         translated = self.tr(msg)
@@ -723,11 +765,15 @@ class Installer(tk.Tk):
     def launch(self, steam, tag):
         self.update_ui(96, 'Iniciando PluginLoader...')
         loader = SERVICES / 'PluginLoader-win.exe'
-        subprocess.Popen([str(loader)], cwd=str(SERVICES), close_fds=True)
+        subprocess.Popen([str(loader)], cwd=str(SERVICES), close_fds=True,
+                         **_hidden_console_process_kwargs())
         self.log_line('PluginLoader-win.exe iniciado.')
         time.sleep(2)
         self.update_ui(99, 'Abriendo Steam en Big Picture...')
-        subprocess.Popen([str(steam / 'steam.exe'), '-dev', '-bigpicture'], cwd=str(steam), close_fds=True)
+        # Steam es una aplicación gráfica: no necesita una consola y no
+        # se le pasa SW_HIDE para que Big Picture pueda mostrarse normalmente.
+        subprocess.Popen([str(steam / 'steam.exe'), '-dev', '-bigpicture'],
+                         cwd=str(steam), close_fds=True)
         self.log_line('Steam iniciado con -dev -bigpicture.')
         self.update_ui(100, f'Listo: {tag}', '¡PROCESO COMPLETADO!')
         self.log_line('Proceso finalizado.')
