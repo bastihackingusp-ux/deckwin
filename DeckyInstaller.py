@@ -144,25 +144,40 @@ def _close_all_pluginloader_instances():
     if os.name != 'nt':
         return True
 
-    # Steam has already been asked to exit before this function is called,
-    # preventing it from immediately respawning its Decky child process.
-    for attempt in range(4):
+    last_detail = ''
+    # Short polling keeps startup responsive while still catching respawns.
+    for attempt in range(3):
         if not _image_process_running('PluginLoader-win.exe'):
             return True
 
-        subprocess.run(
-            ['taskkill', '/IM', 'PluginLoader-win.exe', '/T', '/F'],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            timeout=15, check=False, **_hidden_subprocess_kwargs()
-        )
+        try:
+            result = subprocess.run(
+                ['taskkill', '/IM', 'PluginLoader-win.exe', '/T', '/F'],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, timeout=10, check=False, **_hidden_subprocess_kwargs()
+            )
+            last_detail = (result.stdout or '').strip()
+            if result.returncode not in (0, 128) and not last_detail:
+                last_detail = f'taskkill terminó con código {result.returncode}'
+        except subprocess.TimeoutExpired:
+            last_detail = 'taskkill agotó el tiempo de espera'
+        except Exception as exc:
+            last_detail = str(exc)
 
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             if not _image_process_running('PluginLoader-win.exe'):
                 return True
-            time.sleep(0.4)
+            time.sleep(0.25)
 
-    return not _image_process_running('PluginLoader-win.exe')
+    if _image_process_running('PluginLoader-win.exe'):
+        raise RuntimeError(
+            'Windows no permitió cerrar todas las instancias de PluginLoader-win.exe. '
+            'Puede que estén ejecutándose como administrador o que otro proceso las reinicie. '
+            f'Respuesta de taskkill: {last_detail or "sin detalles"}. '
+            'Prueba ejecutar DeckyInstaller como administrador y vuelve a intentarlo.'
+        )
+    return True
 
 
 def _local_port_is_free(port=1337):
@@ -226,7 +241,7 @@ def close_existing_instances_and_services():
         else:
             messages.append('ERROR: No se pudieron cerrar todas las instancias de PluginLoader.')
     except Exception as exc:
-        messages.append(f'No se pudo cerrar PluginLoader: {exc}')
+        messages.append(f'ERROR al cerrar PluginLoader: {exc}')
     return messages
 
 LANGUAGE_NAMES = {'es': 'Español', 'en': 'English', 'pt': 'Português'}
@@ -937,6 +952,9 @@ class Installer(tk.Tk):
             cleanup_messages = close_existing_instances_and_services()
             for message in cleanup_messages:
                 self.log_line(message)
+            cleanup_error = next((m for m in cleanup_messages if m.startswith('ERROR')), None)
+            if cleanup_error:
+                raise RuntimeError(cleanup_error)
             if _steam_process_running('steam.exe'):
                 raise RuntimeError('Steam no se cerró completamente. Cierra Steam desde Steam > Salir y vuelve a intentarlo.')
             if not _close_all_pluginloader_instances():
@@ -1026,6 +1044,8 @@ if __name__ == '__main__':
     if os.name != 'nt':
         print('Este programa está diseñado para Windows 10/11.')
         sys.exit(1)
-    STARTUP_CLEANUP_MESSAGES = close_existing_instances_and_services()
+    # No cerrar Steam ni PluginLoader antes de mostrar la ventana.
+    # La limpieza se ejecuta en el hilo de trabajo cuando el usuario pulsa INICIAR.
+    STARTUP_CLEANUP_MESSAGES = []
     app = Installer()
     app.mainloop()
