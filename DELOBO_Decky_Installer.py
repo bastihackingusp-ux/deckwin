@@ -1,7 +1,7 @@
 import os, sys, json, shutil, zipfile, tempfile, threading, subprocess, time, hashlib, urllib.request, urllib.error, winreg, re, ctypes
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk
+from tkinter import ttk, messagebox
 
 APP_NAME = 'DELOBO Decky Installer'
 REPO_API = 'https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases'
@@ -9,6 +9,51 @@ SOURCE_URL = 'https://github.com/SteamDeckHomebrew/decky-loader/archive/refs/tag
 USER_HOME = Path.home()
 HOMEBREW = USER_HOME / 'homebrew'
 SERVICES = HOMEBREW / 'services'
+
+
+def close_existing_instances_and_services():
+    """Close older copies of this installer plus Steam and PluginLoader on Windows."""
+    messages = []
+    if os.name != 'nt':
+        return messages
+
+    # Match this exact executable (PyInstaller build) or this exact script path
+    # (development run), so unrelated Python applications are never terminated.
+    try:
+        if getattr(sys, 'frozen', False):
+            match_expr = f"$_.ExecutablePath -eq '{str(Path(sys.executable).resolve()).replace(chr(39), chr(39)*2)}'"
+        else:
+            script_path = str(Path(__file__).resolve()).replace("'", "''")
+            match_expr = f"($_.CommandLine -and $_.CommandLine.Contains('{script_path}'))"
+        ps = (
+            "$selfPid = " + str(os.getpid()) + "; "
+            "$target = Get-CimInstance Win32_Process | Where-Object { "
+            "$_.ProcessId -ne $selfPid -and " + match_expr + " }; "
+            "foreach ($p in $target) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }"
+        )
+        subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12, check=False)
+        messages.append('Se comprobaron y cerraron las instancias anteriores del instalador.')
+    except Exception as exc:
+        messages.append(f'No se pudo comprobar otra instancia del instalador: {exc}')
+
+    # Close these applications before installation/update or launch. /T also
+    # closes child processes; /F prevents Steam from remaining in the tray.
+    for image_name, label in (('steam.exe', 'Steam'), ('PluginLoader-win.exe', 'PluginLoader')):
+        try:
+            result = subprocess.run(['taskkill', '/IM', image_name, '/T', '/F'],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, timeout=15, check=False)
+            output = (result.stdout or '').lower()
+            if result.returncode == 0:
+                messages.append(f'{label} estaba abierto y se cerró automáticamente.')
+            elif 'not found' in output or 'no se encontró' in output or 'no se encontr' in output:
+                messages.append(f'{label} no estaba abierto.')
+            else:
+                messages.append(f'Comprobación de {label} completada.')
+        except Exception as exc:
+            messages.append(f'No se pudo cerrar {label}: {exc}')
+    return messages
 
 class Installer(tk.Tk):
     def __init__(self):
@@ -19,6 +64,7 @@ class Installer(tk.Tk):
         self.configure(bg='#0b1020')
         self.resizable(True, True)
         self.busy = False
+        self.latest_release = None
         self.controller = None
         self.controller_last_buttons = 0
         self.controller_connected = False
@@ -132,7 +178,8 @@ class Installer(tk.Tk):
         self.install_btn.pack(fill='x')
         self.install_btn.focus_set()
         self.log_line('Detectando si corresponde instalar, actualizar o iniciar...')
-        self.log_line('Cierra Steam completamente antes de iniciar el proceso.')
+        for message in STARTUP_CLEANUP_MESSAGES:
+            self.log_line(message)
 
     def _info_card(self, parent, key, title, desc, column):
         card = tk.Frame(parent, bg=self.PANEL_ALT, padx=12, pady=9,
@@ -161,6 +208,7 @@ class Installer(tk.Tk):
                 stable = next((x for x in releases
                                if not x.get('draft') and not x.get('prerelease')), None)
                 if stable and stable.get('tag_name'):
+                    self.latest_release = stable
                     latest = stable['tag_name']
                     current = self.installed_version()
                     if not current:
@@ -349,11 +397,25 @@ class Installer(tk.Tk):
     def worker(self):
         temp_root = None
         try:
+            self.update_ui(2, 'Cerrando procesos anteriores...')
+            for message in close_existing_instances_and_services():
+                self.log_line(message)
             self.update_ui(3, 'Buscando la última publicación estable en GitHub...')
             self.log_line('Consultando GitHub Releases (se omiten las pre-releases).')
-            req = urllib.request.Request(REPO_API, headers={'User-Agent': 'DELOBO-Decky-Installer/1.0', 'Accept': 'application/vnd.github+json'})
-            with urllib.request.urlopen(req, timeout=30) as r: releases = json.loads(r.read().decode('utf-8'))
-            stable = next((x for x in releases if not x.get('draft') and not x.get('prerelease')), None)
+            # Reuse the release metadata fetched during the startup check.
+            # This avoids a second GitHub API request and prevents rate-limit failures.
+            stable = self.latest_release
+            if not stable:
+                self.log_line('No hay metadatos guardados; consultando GitHub una sola vez...')
+                req = urllib.request.Request(
+                    REPO_API,
+                    headers={'User-Agent': 'DELOBO-Decky-Installer/1.0',
+                             'Accept': 'application/vnd.github+json'}
+                )
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    releases = json.loads(r.read().decode('utf-8'))
+                stable = next((x for x in releases
+                               if not x.get('draft') and not x.get('prerelease')), None)
             if not stable: raise RuntimeError('GitHub no devolvió una versión estable.')
             tag = stable.get('tag_name')
             if not tag: raise RuntimeError('La publicación estable no tiene tag.')
@@ -365,13 +427,6 @@ class Installer(tk.Tk):
             self.log_line(f'Versión estable: {tag}')
             steam = self.get_steam_path()
             self.log_line(f'Steam detectado: {steam}')
-            # Require Steam to be closed: avoids launching into an existing process that ignores startup flags.
-            try:
-                tasks = subprocess.check_output(['tasklist', '/FI', 'IMAGENAME eq steam.exe'], text=True, stderr=subprocess.DEVNULL)
-                if re.search(r'\bsteam\.exe\b', tasks, re.I):
-                    raise RuntimeError('Steam está abierto. Cierra Steam completamente (Steam > Salir) y vuelve a ejecutar el instalador.')
-            except FileNotFoundError: pass
-
             current_tag = self.installed_version()
             if current_tag == tag:
                 self.log_line(f'La versión {tag} ya está instalada. No se descargarán ni reemplazarán archivos.')
@@ -434,5 +489,6 @@ if __name__ == '__main__':
     if os.name != 'nt':
         print('Este programa está diseñado para Windows 10/11.')
         sys.exit(1)
+    STARTUP_CLEANUP_MESSAGES = close_existing_instances_and_services()
     app = Installer()
     app.mainloop()
