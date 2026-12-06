@@ -36,8 +36,91 @@ def _hidden_console_process_kwargs():
     return {'creationflags': _NO_WINDOW}
 
 
+def _steam_process_running(image_name='steam.exe'):
+    """Return whether a Steam process with the given image name is still running."""
+    try:
+        result = subprocess.run(
+            ['tasklist', '/FI', f'IMAGENAME eq {image_name}', '/FO', 'CSV', '/NH'],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            timeout=8, check=False, **_hidden_subprocess_kwargs()
+        )
+        return image_name.lower() in (result.stdout or '').lower()
+    except Exception:
+        # If tasklist itself fails, do not assume the process has exited.
+        return True
+
+
+def _get_steam_executable_for_shutdown():
+    """Find Steam's executable so it can receive its own graceful shutdown command."""
+    candidates = []
+    for hive, keypath, value_name in (
+        (winreg.HKEY_CURRENT_USER, r'Software\Valve\Steam', 'SteamPath'),
+        (winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\WOW6432Node\Valve\Steam', 'InstallPath'),
+        (winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Valve\Steam', 'InstallPath'),
+    ):
+        try:
+            with winreg.OpenKey(hive, keypath) as key:
+                value, _ = winreg.QueryValueEx(key, value_name)
+                if value:
+                    candidates.append(Path(value) / 'steam.exe')
+        except OSError:
+            pass
+    candidates.extend([
+        Path(os.environ.get('PROGRAMFILES(X86)', r'C:\Program Files (x86)')) / 'Steam' / 'steam.exe',
+        Path(os.environ.get('PROGRAMFILES', r'C:\Program Files')) / 'Steam' / 'steam.exe',
+    ])
+    return next((candidate for candidate in candidates if candidate.is_file()), None)
+
+
+def _close_steam_completely():
+    """Ask Steam to shut down normally, then force-close leftovers and wait for exit."""
+    if not _steam_process_running('steam.exe'):
+        # Clean up orphaned web helpers too, but do not touch unrelated processes.
+        if _steam_process_running('steamwebhelper.exe'):
+            subprocess.run(['taskkill', '/IM', 'steamwebhelper.exe', '/T', '/F'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=12, check=False, **_hidden_subprocess_kwargs())
+        return not _steam_process_running('steam.exe')
+
+    steam_exe = _get_steam_executable_for_shutdown()
+    if steam_exe:
+        try:
+            subprocess.run([str(steam_exe), '-shutdown'], cwd=str(steam_exe.parent),
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=15, check=False, **_hidden_subprocess_kwargs())
+        except Exception:
+            pass
+
+    # Give Steam time to close its client, Big Picture and child processes cleanly.
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        if not _steam_process_running('steam.exe'):
+            break
+        time.sleep(0.5)
+
+    # If Steam ignored -shutdown, terminate the remaining process tree.
+    if _steam_process_running('steam.exe'):
+        subprocess.run(['taskkill', '/IM', 'steam.exe', '/T', '/F'],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=15, check=False, **_hidden_subprocess_kwargs())
+
+    # Steam's web helpers can outlive the main window; remove only its named helpers.
+    if _steam_process_running('steamwebhelper.exe'):
+        subprocess.run(['taskkill', '/IM', 'steamwebhelper.exe', '/T', '/F'],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=15, check=False, **_hidden_subprocess_kwargs())
+
+    # Verify the main client really exited before allowing the installer to relaunch it.
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        if not _steam_process_running('steam.exe'):
+            return True
+        time.sleep(0.5)
+    return not _steam_process_running('steam.exe')
+
+
 def close_existing_instances_and_services():
-    """Close older copies of this installer plus Steam and PluginLoader on Windows."""
+    """Close older installer instances, then fully shut down Steam and PluginLoader."""
     messages = []
     if os.name != 'nt':
         return messages
@@ -63,22 +146,31 @@ def close_existing_instances_and_services():
     except Exception as exc:
         messages.append(f'No se pudo comprobar otra instancia del instalador: {exc}')
 
-    # Close these applications before installation/update or launch. /T also
-    # closes child processes; /F prevents Steam from remaining in the tray.
-    for image_name, label in (('steam.exe', 'Steam'), ('PluginLoader-win.exe', 'PluginLoader')):
-        try:
-            result = subprocess.run(['taskkill', '/IM', image_name, '/T', '/F'],
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    text=True, timeout=15, check=False, **_hidden_subprocess_kwargs())
-            output = (result.stdout or '').lower()
-            if result.returncode == 0:
-                messages.append(f'{label} estaba abierto y se cerró automáticamente.')
-            elif 'not found' in output or 'no se encontró' in output or 'no se encontr' in output:
-                messages.append(f'{label} no estaba abierto.')
-            else:
-                messages.append(f'Comprobación de {label} completada.')
-        except Exception as exc:
-            messages.append(f'No se pudo cerrar {label}: {exc}')
+    try:
+        was_running = _steam_process_running('steam.exe')
+        steam_closed = _close_steam_completely()
+        if was_running and steam_closed:
+            messages.append('Steam estaba abierto y se cerró automáticamente.')
+        elif not was_running:
+            messages.append('Steam no estaba abierto.')
+        else:
+            messages.append('No se pudo cerrar Steam completamente.')
+    except Exception as exc:
+        messages.append(f'No se pudo cerrar Steam: {exc}')
+
+    try:
+        result = subprocess.run(['taskkill', '/IM', 'PluginLoader-win.exe', '/T', '/F'],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, timeout=15, check=False, **_hidden_subprocess_kwargs())
+        output = (result.stdout or '').lower()
+        if result.returncode == 0:
+            messages.append('PluginLoader estaba abierto y se cerró automáticamente.')
+        elif 'not found' in output or 'no se encontró' in output or 'no se encontr' in output:
+            messages.append('PluginLoader no estaba abierto.')
+        else:
+            messages.append('Comprobación de PluginLoader completada.')
+    except Exception as exc:
+        messages.append(f'No se pudo cerrar PluginLoader: {exc}')
     return messages
 
 LANGUAGE_NAMES = {'es': 'Español', 'en': 'English', 'pt': 'Português'}
@@ -770,6 +862,8 @@ class Installer(tk.Tk):
         self.log_line('PluginLoader-win.exe iniciado.')
         time.sleep(2)
         self.update_ui(99, 'Abriendo Steam en Big Picture...')
+        if _steam_process_running('steam.exe'):
+            raise RuntimeError('Steam sigue ejecutándose y no se pudo cerrar completamente. Cierra Steam desde el menú Steam > Salir y vuelve a intentarlo.')
         # Steam es una aplicación gráfica: no necesita una consola y no
         # se le pasa SW_HIDE para que Big Picture pueda mostrarse normalmente.
         subprocess.Popen([str(steam / 'steam.exe'), '-dev', '-bigpicture'],
@@ -784,8 +878,11 @@ class Installer(tk.Tk):
         temp_root = None
         try:
             self.update_ui(2, 'Cerrando procesos anteriores...')
-            for message in close_existing_instances_and_services():
+            cleanup_messages = close_existing_instances_and_services()
+            for message in cleanup_messages:
                 self.log_line(message)
+            if _steam_process_running('steam.exe'):
+                raise RuntimeError('Steam no se cerró completamente. Cierra Steam desde Steam > Salir y vuelve a intentarlo.')
             self.update_ui(3, 'Buscando la última publicación estable en GitHub...')
             self.log_line('Consultando GitHub Releases (se omiten las pre-releases).')
             # Reuse the release metadata fetched during the startup check.
