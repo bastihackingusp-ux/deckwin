@@ -326,6 +326,9 @@ class Installer(tk.Tk):
         self.geometry(f'{window_w}x{window_h}+{pos_x}+{pos_y}')
         self.language = self._load_saved_language() or self._detect_language()
         self.busy = False
+        self.startup_cleanup_done = False
+        self.startup_cleanup_ok = False
+        self.startup_cleanup_running = False
         self.latest_release = None
         self.is_ready_to_launch = False
         self.countdown_remaining = 0
@@ -346,6 +349,7 @@ class Installer(tk.Tk):
         self.bind_all('<Escape>', self._on_escape)
         self.bind_all('<Alt-F4>', lambda e: self._close_app())
         self.protocol('WM_DELETE_WINDOW', self._close_app)
+        self.after(100, self._begin_startup_cleanup)
         self.after(350, self.check_action_label)
 
     # Xbox / Game Bar inspired palette: charcoal, graphite and Xbox green.
@@ -519,8 +523,49 @@ class Installer(tk.Tk):
         self.install_btn.pack(fill='x')
         self.install_btn.focus_set()
         self.log_line('Detectando si corresponde instalar, actualizar o iniciar...')
-        for message in STARTUP_CLEANUP_MESSAGES:
+
+    def _begin_startup_cleanup(self):
+        """Close Steam and PluginLoader as soon as the installer opens."""
+        if self.startup_cleanup_running:
+            return
+        self.startup_cleanup_running = True
+        self.install_btn.config(state='disabled')
+        self.status.config(text=self.tr('Cerrando procesos anteriores...'))
+        self.stage.config(text=self.tr('PROCESANDO'))
+        self.log_line('Cerrando Steam y PluginLoader al iniciar el programa...')
+        threading.Thread(target=self._startup_cleanup_worker, daemon=True).start()
+
+    def _startup_cleanup_worker(self):
+        try:
+            messages = close_existing_instances_and_services()
+            steam_ok = not _steam_process_running('steam.exe')
+            loader_ok = not _image_process_running('PluginLoader-win.exe')
+            success = steam_ok and loader_ok
+        except Exception as exc:
+            messages = [f'ERROR al cerrar procesos durante el inicio: {exc}']
+            success = False
+        self.after(0, self._finish_startup_cleanup, messages, success)
+
+    def _finish_startup_cleanup(self, messages, success):
+        for message in messages:
             self.log_line(message)
+        self.startup_cleanup_running = False
+        self.startup_cleanup_done = True
+        self.startup_cleanup_ok = success
+        if success:
+            self.log_line('Cierre inicial de Steam y PluginLoader completado.')
+            if hasattr(self, 'action_label'):
+                self.install_btn.config(state='normal')
+                if self.is_ready_to_launch and self.countdown_after_id is None:
+                    self.countdown_remaining = 7
+                    self._countdown_tick()
+            else:
+                self.status.config(text='Steam y PluginLoader cerrados. Comprobando versión...')
+        else:
+            self.log_line('ERROR: No se pudieron cerrar correctamente Steam o PluginLoader.')
+            self.status.config(text='No se pudieron cerrar todos los procesos. Pulsa REINTENTAR.')
+            self.install_btn.config(text=self.tr('REINTENTAR'), state='normal')
+            self.is_ready_to_launch = False
 
     def _info_card(self, parent, key, title, desc, column):
         card = tk.Frame(parent, bg=self.PANEL_ALT, padx=12, pady=9,
@@ -625,7 +670,7 @@ class Installer(tk.Tk):
             return
         self.action_label = label
         self.is_ready_to_launch = (label == 'INICIAR')
-        self.install_btn.config(text=self.tr(label), state='normal')
+        self.install_btn.config(text=self.tr(label), state='normal' if self.startup_cleanup_done and self.startup_cleanup_ok else 'disabled')
         self.status.config(text=self._translate_log(detail))
         self.version.config(text=self.tr('INSTALADOR'))
         if self.is_ready_to_launch:
@@ -633,8 +678,9 @@ class Installer(tk.Tk):
             self.percent.config(text='100%')
             self.stage.config(text=self.tr('ACTUALIZADO'))
             self.log_line('Instalación actualizada. Inicio automático en 7 segundos; pulsa B o ESC para cancelar.')
-            self.countdown_remaining = 7
-            self._countdown_tick()
+            if self.startup_cleanup_done and self.startup_cleanup_ok:
+                self.countdown_remaining = 7
+                self._countdown_tick()
         else:
             self.progress['value'] = 0
             self.percent.config(text='0%')
@@ -850,7 +896,11 @@ class Installer(tk.Tk):
         self.after(0, apply)
 
     def start(self):
-        if self.busy: return
+        if self.busy or self.startup_cleanup_running:
+            return
+        if not self.startup_cleanup_done or not self.startup_cleanup_ok:
+            self._begin_startup_cleanup()
+            return
         if self.countdown_after_id is not None:
             try:
                 self.after_cancel(self.countdown_after_id)
@@ -948,17 +998,11 @@ class Installer(tk.Tk):
     def worker(self):
         temp_root = None
         try:
-            self.update_ui(2, 'Cerrando procesos anteriores...')
-            cleanup_messages = close_existing_instances_and_services()
-            for message in cleanup_messages:
-                self.log_line(message)
-            cleanup_error = next((m for m in cleanup_messages if m.startswith('ERROR')), None)
-            if cleanup_error:
-                raise RuntimeError(cleanup_error)
+            self.update_ui(2, 'Verificando procesos antes de continuar...')
             if _steam_process_running('steam.exe'):
                 raise RuntimeError('Steam no se cerró completamente. Cierra Steam desde Steam > Salir y vuelve a intentarlo.')
-            if not _close_all_pluginloader_instances():
-                raise RuntimeError('No se pudieron cerrar todas las instancias de PluginLoader-win.exe. Reinicia Windows o cierra los procesos desde el Administrador de tareas y vuelve a intentarlo.')
+            if _image_process_running('PluginLoader-win.exe'):
+                raise RuntimeError('PluginLoader-win.exe volvió a iniciarse después de la limpieza inicial. Cierra el proceso que lo está reiniciando y vuelve a intentarlo.')
             if not _local_port_is_free(1337):
                 raise RuntimeError('El puerto local 1337 sigue ocupado después de cerrar PluginLoader. El instalador no iniciará otra instancia para evitar el error WinError 10048. Comprueba qué programa está usando ese puerto y vuelve a intentarlo.')
             self.update_ui(3, 'Buscando la última publicación estable en GitHub...')
@@ -1044,8 +1088,7 @@ if __name__ == '__main__':
     if os.name != 'nt':
         print('Este programa está diseñado para Windows 10/11.')
         sys.exit(1)
-    # No cerrar Steam ni PluginLoader antes de mostrar la ventana.
-    # La limpieza se ejecuta en el hilo de trabajo cuando el usuario pulsa INICIAR.
-    STARTUP_CLEANUP_MESSAGES = []
+    # La ventana se muestra primero; Steam y PluginLoader se cierran
+    # automáticamente en segundo plano durante el inicio del programa.
     app = Installer()
     app.mainloop()
