@@ -1,9 +1,11 @@
-import os, sys, json, shutil, zipfile, tempfile, threading, subprocess, time, hashlib, urllib.request, urllib.error, winreg, re, ctypes
+import os, sys, json, shutil, zipfile, tempfile, threading, subprocess, time, hashlib, urllib.request, urllib.error, winreg, re, ctypes, webbrowser
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-APP_NAME = 'DELOBO Decky Installer'
+APP_NAME = 'Decky Loader'
+KOFI_URL = 'https://ko-fi.com/delobo'
+REPO_RELEASES_URL = 'https://github.com/SteamDeckHomebrew/decky-loader/releases/latest'
 REPO_API = 'https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases'
 SOURCE_URL = 'https://github.com/SteamDeckHomebrew/decky-loader/archive/refs/tags/{tag}.zip'
 USER_HOME = Path.home()
@@ -111,12 +113,16 @@ class Installer(tk.Tk):
                  font=('Segoe UI Black', 24)).pack(expand=True)
         brand = tk.Frame(header, bg=self.BG)
         brand.pack(side='left', fill='y')
-        tk.Label(brand, text='DELOBO', fg=self.WHITE, bg=self.BG,
-                 font=('Segoe UI Semibold', 11)).pack(anchor='w')
-        tk.Label(brand, text='Decky Installer', fg=self.WHITE, bg=self.BG,
-                 font=('Segoe UI Semibold', 25)).pack(anchor='w')
-        tk.Label(header, text='XBOX CONTROLLER READY', fg='#75c875', bg=self.BG,
-                 font=('Segoe UI Semibold', 9)).pack(side='right', anchor='center')
+        tk.Label(brand, text='ecky Loader', fg=self.WHITE, bg=self.BG,
+                 font=('Segoe UI Semibold', 25)).pack(anchor='w', pady=(3, 0))
+        self.kofi_btn = tk.Button(
+            header, text='☕  INVÍTAME A UN CAFÉ', command=self.open_kofi,
+            bg=self.PANEL_ALT, activebackground=self.GREEN, fg='#8bd98b',
+            activeforeground='white', relief='flat', bd=0, padx=16, pady=10,
+            font=('Segoe UI Semibold', 9), cursor='hand2',
+            highlightthickness=1, highlightbackground=self.GREEN
+        )
+        self.kofi_btn.pack(side='right', anchor='center')
 
         hero = tk.Frame(root, bg=self.PANEL, padx=22, pady=20,
                         highlightthickness=1, highlightbackground=self.BORDER)
@@ -142,7 +148,7 @@ class Installer(tk.Tk):
                               font=('Segoe UI Semibold', 9))
         self.stage.pack(side='left')
 
-        hint = tk.Label(root, text='MANDO XBOX: A / START  •  TECLADO: ENTER',
+        hint = tk.Label(root, text='MANDO XBOX: A / START = CONTINUAR  •  X = INVITAR UN CAFÉ  •  TECLADO: ENTER',
                          fg='#75c875', bg=self.BG,
                          font=('Segoe UI Semibold', 9))
         hint.pack(anchor='w', pady=(14, 12))
@@ -193,22 +199,75 @@ class Installer(tk.Tk):
         tk.Label(card, text=desc, fg=self.MUTED, bg=self.PANEL_ALT,
                  font=('Segoe UI', 8)).pack(anchor='w', pady=(2, 0))
 
+    def open_kofi(self):
+        try:
+            webbrowser.open(KOFI_URL, new=2)
+            self.log_line('Abriendo la página de Ko-fi...')
+        except Exception as exc:
+            self.log_line(f'No se pudo abrir Ko-fi: {exc}')
+
+    def fetch_stable_release(self):
+        """Use the GitHub API first, then the public latest-release page if rate-limited."""
+        api_error = None
+        try:
+            req = urllib.request.Request(
+                REPO_API, headers={'User-Agent': 'DELOBO-Decky-Installer/1.0',
+                                   'Accept': 'application/vnd.github+json'}
+            )
+            with urllib.request.urlopen(req, timeout=18) as response:
+                releases = json.loads(response.read().decode('utf-8'))
+            stable = next((x for x in releases
+                           if not x.get('draft') and not x.get('prerelease')), None)
+            if stable and stable.get('tag_name'):
+                return stable
+            api_error = 'GitHub API no devolvió una versión estable.'
+        except Exception as exc:
+            api_error = str(exc)
+
+        # /releases/latest redirects to the newest stable tag and does not
+        # consume the unauthenticated REST API rate limit.
+        req = urllib.request.Request(
+            REPO_RELEASES_URL, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) DELOBO-Decky-Installer'}
+        )
+        with urllib.request.urlopen(req, timeout=25) as response:
+            final_url = response.geturl()
+            html = response.read().decode('utf-8', errors='replace')
+        match = re.search(r'/releases/tag/([^/?#"\']+)', final_url)
+        if not match:
+            match = re.search(r'/releases/tag/([^/?#"\']+)', html)
+        if not match:
+            raise RuntimeError(f'No se pudo obtener la versión estable desde GitHub. API: {api_error}')
+        tag = urllib.parse.unquote(match.group(1))
+        asset_match = re.search(
+            r'href="([^"]*/releases/download/' + re.escape(tag) + r'/PluginLoader-win\.exe)"', html, re.IGNORECASE
+        )
+        if not asset_match:
+            # Some GitHub page variants expose assets only on the expanded-assets endpoint.
+            assets_url = f'https://github.com/SteamDeckHomebrew/decky-loader/releases/expanded_assets/{tag}'
+            req_assets = urllib.request.Request(assets_url, headers={'User-Agent': 'Mozilla/5.0'})
+            with urllib.request.urlopen(req_assets, timeout=20) as response:
+                assets_html = response.read().decode('utf-8', errors='replace')
+            asset_match = re.search(
+                r'href="([^"]*/releases/download/' + re.escape(tag) + r'/PluginLoader-win\.exe)"', assets_html, re.IGNORECASE
+            )
+        if not asset_match:
+            raise RuntimeError(f'La versión estable {tag} fue detectada, pero no se encontró PluginLoader-win.exe. API: {api_error}')
+        asset_url = asset_match.group(1)
+        if asset_url.startswith('/'):
+            asset_url = 'https://github.com' + asset_url
+        return {'tag_name': tag, 'assets': [{'name': 'PluginLoader-win.exe', 'browser_download_url': asset_url}],
+                'html_url': final_url, 'fallback': True}
+
     def check_action_label(self):
         def run_check():
             label = 'INICIAR / COMPROBAR'
             detail = 'No se pudo consultar GitHub; al continuar se comprobará de nuevo.'
             try:
-                req = urllib.request.Request(
-                    REPO_API,
-                    headers={'User-Agent': 'DELOBO-Decky-Installer/1.0',
-                             'Accept': 'application/vnd.github+json'}
-                )
-                with urllib.request.urlopen(req, timeout=20) as response:
-                    releases = json.loads(response.read().decode('utf-8'))
-                stable = next((x for x in releases
-                               if not x.get('draft') and not x.get('prerelease')), None)
+                stable = self.fetch_stable_release()
                 if stable and stable.get('tag_name'):
                     self.latest_release = stable
+                    if stable.get('fallback'):
+                        self.log_line('GitHub API limitó las consultas; versión obtenida desde la página oficial de Releases.')
                     latest = stable['tag_name']
                     current = self.installed_version()
                     if not current:
@@ -280,6 +339,8 @@ class Installer(tk.Tk):
                         self.log_line('Mando Xbox conectado. Pulsa A o START para continuar.')
                     self.controller_connected = True
                     pressed = buttons & ~self.controller_last_buttons
+                    if pressed & 0x4000:  # X button
+                        self.open_kofi()
                     if pressed & (0x1000 | 0x0010):  # A or Start
                         self.start()
                     self.controller_last_buttons = buttons
@@ -407,15 +468,9 @@ class Installer(tk.Tk):
             stable = self.latest_release
             if not stable:
                 self.log_line('No hay metadatos guardados; consultando GitHub una sola vez...')
-                req = urllib.request.Request(
-                    REPO_API,
-                    headers={'User-Agent': 'DELOBO-Decky-Installer/1.0',
-                             'Accept': 'application/vnd.github+json'}
-                )
-                with urllib.request.urlopen(req, timeout=30) as r:
-                    releases = json.loads(r.read().decode('utf-8'))
-                stable = next((x for x in releases
-                               if not x.get('draft') and not x.get('prerelease')), None)
+                stable = self.fetch_stable_release()
+                if stable and stable.get('fallback'):
+                    self.log_line('Versión obtenida desde la página oficial de Releases (sin usar la API limitada).')
             if not stable: raise RuntimeError('GitHub no devolvió una versión estable.')
             tag = stable.get('tag_name')
             if not tag: raise RuntimeError('La publicación estable no tiene tag.')
