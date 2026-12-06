@@ -1,4 +1,4 @@
-import os, sys, json, shutil, zipfile, tempfile, threading, subprocess, time, hashlib, urllib.request, urllib.error, winreg, re, ctypes, webbrowser, locale
+import os, sys, json, shutil, zipfile, tempfile, threading, subprocess, time, hashlib, urllib.request, urllib.error, winreg, re, ctypes, webbrowser, locale, socket
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -119,6 +119,64 @@ def _close_steam_completely():
     return not _steam_process_running('steam.exe')
 
 
+def _image_process_running(image_name):
+    """Check for any process with this exact executable image name."""
+    try:
+        result = subprocess.run(
+            ['tasklist', '/FI', f'IMAGENAME eq {image_name}', '/FO', 'CSV', '/NH'],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            timeout=8, check=False, **_hidden_subprocess_kwargs()
+        )
+        # tasklist returns INFO: No tasks... when there is no match.
+        for line in (result.stdout or '').splitlines():
+            if line.strip().startswith('"'):
+                first_column = line.split('","', 1)[0].strip('"')
+                if first_column.lower() == image_name.lower():
+                    return True
+        return False
+    except Exception:
+        # Fail closed: do not proceed if process detection itself failed.
+        return True
+
+
+def _close_all_pluginloader_instances():
+    """Terminate every PluginLoader process and verify that none remain."""
+    if os.name != 'nt':
+        return True
+
+    # Steam has already been asked to exit before this function is called,
+    # preventing it from immediately respawning its Decky child process.
+    for attempt in range(4):
+        if not _image_process_running('PluginLoader-win.exe'):
+            return True
+
+        subprocess.run(
+            ['taskkill', '/IM', 'PluginLoader-win.exe', '/T', '/F'],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=15, check=False, **_hidden_subprocess_kwargs()
+        )
+
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            if not _image_process_running('PluginLoader-win.exe'):
+                return True
+            time.sleep(0.4)
+
+    return not _image_process_running('PluginLoader-win.exe')
+
+
+def _local_port_is_free(port=1337):
+    """Return True only when the installer can bind the local Decky port."""
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        probe.bind(('127.0.0.1', port))
+        return True
+    except OSError:
+        return False
+    finally:
+        probe.close()
+
+
 def close_existing_instances_and_services():
     """Close older installer instances, then fully shut down Steam and PluginLoader."""
     messages = []
@@ -159,16 +217,14 @@ def close_existing_instances_and_services():
         messages.append(f'No se pudo cerrar Steam: {exc}')
 
     try:
-        result = subprocess.run(['taskkill', '/IM', 'PluginLoader-win.exe', '/T', '/F'],
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, timeout=15, check=False, **_hidden_subprocess_kwargs())
-        output = (result.stdout or '').lower()
-        if result.returncode == 0:
-            messages.append('PluginLoader estaba abierto y se cerró automáticamente.')
-        elif 'not found' in output or 'no se encontró' in output or 'no se encontr' in output:
+        loader_was_running = _image_process_running('PluginLoader-win.exe')
+        loader_closed = _close_all_pluginloader_instances()
+        if loader_closed and loader_was_running:
+            messages.append('Todas las instancias de PluginLoader se cerraron y verificaron.')
+        elif loader_closed:
             messages.append('PluginLoader no estaba abierto.')
         else:
-            messages.append('Comprobación de PluginLoader completada.')
+            messages.append('ERROR: No se pudieron cerrar todas las instancias de PluginLoader.')
     except Exception as exc:
         messages.append(f'No se pudo cerrar PluginLoader: {exc}')
     return messages
@@ -883,6 +939,10 @@ class Installer(tk.Tk):
                 self.log_line(message)
             if _steam_process_running('steam.exe'):
                 raise RuntimeError('Steam no se cerró completamente. Cierra Steam desde Steam > Salir y vuelve a intentarlo.')
+            if not _close_all_pluginloader_instances():
+                raise RuntimeError('No se pudieron cerrar todas las instancias de PluginLoader-win.exe. Reinicia Windows o cierra los procesos desde el Administrador de tareas y vuelve a intentarlo.')
+            if not _local_port_is_free(1337):
+                raise RuntimeError('El puerto local 1337 sigue ocupado después de cerrar PluginLoader. El instalador no iniciará otra instancia para evitar el error WinError 10048. Comprueba qué programa está usando ese puerto y vuelve a intentarlo.')
             self.update_ui(3, 'Buscando la última publicación estable en GitHub...')
             self.log_line('Consultando GitHub Releases (se omiten las pre-releases).')
             # Reuse the release metadata fetched during the startup check.
