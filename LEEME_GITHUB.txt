@@ -1,0 +1,42 @@
+DELOBO Decky Installer - Compilacion automatica en Windows
+
+NO necesitas instalar Python en tu computadora.
+GitHub Actions compila el programa en una maquina Windows alojada por GitHub.
+
+PASOS:
+1. Entra en https://github.com/new e inicia sesion en GitHub.
+2. Crea un repositorio nuevo llamado: DELOBO-Decky-Installer
+   Puedes dejarlo Private. No necesitas agregar README ni .gitignore.
+3. Extrae este ZIP en tu computadora.
+4. En el repositorio nuevo, pulsa Add file > Upload files.
+5. Sube TODO el contenido de la carpeta del proyecto, incluyendo la carpeta
+   oculta .github y su archivo workflows/build-windows.yml.
+   La estructura en GitHub debe quedar asi:
+
+   DELOBO_Decky_Installer.py
+   .github/workflows/build-windows.yml
+
+   (LEEME y COMPILAR_EXE.bat son opcionales para GitHub Actions.)
+
+6. Pulsa Commit changes.
+7. Abre la pestaña Actions del repositorio.
+8. Entra en "Build DELOBO Decky Installer (Windows)".
+9. Espera a que termine con un check verde.
+10. Abre esa ejecucion y baja hasta Artifacts.
+11. Descarga "DELOBO-Decky-Installer-Windows" y extrae el EXE.
+
+El archivo final se llama:
+DELOBO-Decky-Installer.exe
+
+El EXE es autonomo y no necesita Python instalado para ejecutarse.
+El artefacto de Actions queda disponible durante 30 dias.
+
+NOTAS:
+- Cierra Steam completamente antes de ejecutar el instalador.
+- El instalador descarga la ultima release estable (no prerelease) desde GitHub.
+- Si la release estable no contiene PluginLoader-win.exe, se detiene y muestra
+  un error en lugar de instalar archivos incompletos.
+- La carpeta homebrew/plugins no se elimina.
+- Si services ya contiene archivos, se crea una copia de seguridad.
+- Decky se desarrollo principalmente para Steam Deck/SteamOS; en Windows
+  la compatibilidad depende de la version del loader y de cada plugin.

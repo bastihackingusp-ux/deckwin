@@ -1,0 +1,20 @@
+DELOBO Decky Installer
+
+EJECUCION DIRECTA:
+- Requiere Windows 10/11 y Python 3.10+ instalado.
+- Ejecuta: py DELOBO_Decky_Installer.py
+
+CREAR EL EXE INDEPENDIENTE:
+- En Windows, ejecuta COMPILAR_EXE.bat.
+- El ejecutable se generará en dist\DELOBO-Decky-Installer.exe.
+- El EXE resultante no requiere Python instalado para ejecutarse.
+
+IMPORTANTE:
+- Cierra Steam completamente antes de instalar.
+- El programa consulta la API oficial de GitHub y elige la primera release estable (no draft, no prerelease).
+- Descarga el ZIP del código fuente y el asset PluginLoader-win.exe de esa misma versión.
+- Conserva homebrew\plugins y crea una copia de seguridad de services si ya contiene archivos.
+- Crea .cef-enable-remote-debugging en la carpeta de Steam solo si no existe.
+- Luego inicia PluginLoader-win.exe y steam.exe con -dev -bigpicture.
+
+Nota: Decky Loader está desarrollado principalmente para Steam Deck/SteamOS. Su uso en Windows depende de compatibilidad del loader, Steam y de cada plugin. No todos los plugins de SteamOS funcionan en Windows.
